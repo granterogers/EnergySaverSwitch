@@ -35,6 +35,9 @@ if ($args[0] -eq '--status') {
 $ErrorActionPreference = "Continue"
 $out = Invoke-Expression $script *>&1 | Out-String -Width 200
 $out
+# The report goes straight to the screen, so read the copy the script saves.
+$saved = "$env:LOCALAPPDATA\Programs\Travel Mode\battery-test.txt"
+if (Test-Path $saved) { $out += Get-Content $saved -Raw }
 $want = switch ($Case) {
   "plugged" { "Unplug the charger" }
   "low" { "Charge it to at least 75%" }
