@@ -14,6 +14,7 @@ pub struct Mock {
     /// Writes report success but do nothing, like a silent policy.
     pub ignore_write: RefCell<Vec<SettingId>>,
     pub energy_saver: Cell<bool>,
+    pub before_dimming: Cell<Option<u32>>,
     pub apps: RefCell<Vec<(String, String)>>,
     /// Panic after this many writes, to simulate a crash.
     pub crash_after: Cell<Option<u32>>,
@@ -102,6 +103,14 @@ impl Backend for Mock {
     }
     fn energy_saver_active(&self) -> bool {
         self.energy_saver.get()
+    }
+    /// Like Windows, puts back the brightness from before it dimmed the panel.
+    fn wait_for_energy_saver_off(&self) {
+        if self.energy_saver.replace(false) {
+            if let Some(v) = self.before_dimming.take() {
+                self.set(&Self::key(SettingId::Brightness, Scope::Device), v);
+            }
+        }
     }
     fn processes(&self, exe: &str) -> Vec<String> {
         self.apps.borrow().iter().filter(|(n, _)| n.eq_ignore_ascii_case(exe)).map(|(_, t)| t.clone()).collect()

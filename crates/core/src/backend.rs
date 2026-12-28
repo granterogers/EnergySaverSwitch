@@ -58,6 +58,8 @@ pub trait Backend {
     fn energy_saver_active(&self) -> bool {
         false
     }
+    /// Give Windows a moment to leave Energy Saver after its threshold changed.
+    fn wait_for_energy_saver_off(&self) {}
     /// Running instances of an executable, as `pid:created:name` targets.
     fn processes(&self, _exe: &str) -> Vec<String> {
         Vec::new()

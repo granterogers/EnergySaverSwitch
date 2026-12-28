@@ -180,15 +180,34 @@ impl Engine {
 
         let mut scheme_changed = false;
         // Undo what the new profile does not use, before applying the rest.
-        let drop: Vec<Key> = self
+        let mut drop: Vec<Key> = self
             .state
             .journal
             .iter()
             .filter(|e| !wanted.iter().any(|(k, _)| *k == e.key))
             .map(|e| e.key.clone())
             .collect();
+        drop.sort_by_key(|k| CATALOG.iter().position(|d| d.id == k.setting));
+        // Decide whose brightness this is while Energy Saver's dimming can still
+        // be recognised as such.
+        let ours: Vec<Key> = self
+            .state
+            .journal
+            .iter()
+            .filter(|e| e.key.setting == SettingId::Brightness && e.status != Status::Released)
+            .filter(|e| b.read(&e.key).is_ok_and(|v| owned(e, v, b)))
+            .map(|e| e.key.clone())
+            .collect();
+        let mut leaving_saver = false;
         for key in drop {
-            scheme_changed |= self.restore(b, &key, &mut report);
+            if key.setting == SettingId::Brightness && leaving_saver {
+                // Let Energy Saver switch off and undo its own dimming first,
+                // otherwise it could overwrite the brightness we put back.
+                let _ = b.commit();
+                b.wait_for_energy_saver_off();
+            }
+            leaving_saver |= key.setting == SettingId::EnergySaverThreshold;
+            scheme_changed |= self.restore(b, &key, ours.contains(&key), &mut report);
         }
         for (key, value) in writes {
             scheme_changed |= self.write(b, &key, value, &mut report);
@@ -300,7 +319,7 @@ impl Engine {
         result.is_ok() && key.setting.is_scoped()
     }
 
-    fn restore(&mut self, b: &dyn Backend, key: &Key, report: &mut Report) -> bool {
+    fn restore(&mut self, b: &dyn Backend, key: &Key, ours: bool, report: &mut Report) -> bool {
         let Some(i) = self.state.journal.iter().position(|e| e.key == *key) else { return false };
         let e = &mut self.state.journal[i];
         let current = match b.read(key) {
@@ -321,7 +340,7 @@ impl Engine {
             self.state.journal.remove(i);
             return false;
         }
-        if e.status == Status::Released || !owned(e, current, b) {
+        if e.status == Status::Released || !(ours || owned(e, current, b)) {
             report.add(key, Outcome::KeptYourChange(current));
             self.state.journal.remove(i);
             return false;
@@ -357,7 +376,12 @@ impl Engine {
         let mut report = Report::default();
         let keys: Vec<Key> = self.state.journal.iter().filter(|e| e.key.setting == id).map(|e| e.key.clone()).collect();
         for k in keys {
-            self.restore(b, &k, &mut report);
+            self.restore(b, &k, false, &mut report);
+            // Remember the refusal, or the next refresh would apply it again.
+            if let (Ok(v), false) = (b.read(&k), self.state.journal.iter().any(|e| e.key == k)) {
+                let (session, time) = (self.state.session, now());
+                self.state.journal.push(Entry { key: k, session, original: v, intended: v, applied: None, status: Status::Released, time, error: None });
+            }
         }
         self.save()?;
         Ok(report)

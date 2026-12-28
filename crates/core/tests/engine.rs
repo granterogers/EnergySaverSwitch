@@ -133,7 +133,7 @@ fn an_explicit_switch_after_a_user_change_returns_to_the_users_value() {
     r.go(BALANCED_ID);
     r.m.set(&dev(Brightness), 95);
     r.go(ENDURANCE_ID);
-    assert_eq!(r.m.get(Brightness, Scope::Device), 35);
+    assert_eq!(r.m.get(Brightness, Scope::Device), 45);
     r.go("normal");
     assert_eq!(r.m.get(Brightness, Scope::Device), 95);
 }
@@ -286,7 +286,7 @@ fn boost_restores_performance_then_returns() {
     r.reopen(); // expired while the computer was off
     r.e.recover(&r.m, &r.c).unwrap();
     assert_eq!(r.e.state.active, ENDURANCE_ID);
-    assert_eq!(r.m.get(Brightness, Scope::Device), 35);
+    assert_eq!(r.m.get(Brightness, Scope::Device), 45);
 }
 
 #[test]
@@ -338,6 +338,24 @@ fn an_unconfirmed_display_change_reverts_alone() {
     r.e.revert_setting(&r.m, RefreshRate).unwrap();
     assert_eq!(r.m.get(RefreshRate, Scope::Device), 60);
     assert_eq!(r.m.get(Brightness, Scope::Device), 60);
+    // Windows announces the display change, which triggers a refresh.
+    r.e.refresh(&r.m, &r.c).unwrap();
+    assert_eq!(r.m.get(RefreshRate, Scope::Device), 60, "a declined change must stay declined");
+    r.go("normal");
+    assert!(r.e.state.journal.is_empty());
+}
+
+#[test]
+fn energy_saver_leaves_before_brightness_is_restored() {
+    let mut r = rig();
+    r.go(ENDURANCE_ID);
+    r.m.energy_saver.set(true);
+    r.m.before_dimming.set(Some(45));
+    r.m.set(&dev(Brightness), 31);
+    r.go("normal");
+    assert_eq!(r.m.get(Brightness, Scope::Device), 80);
+    assert!(!r.m.energy_saver.get(), "the wait must have happened first");
+    assert_eq!(r.m.get(EnergySaverThreshold, Scope::Battery), 30);
 }
 
 #[test]
