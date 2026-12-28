@@ -1,0 +1,21 @@
+name: Trial script
+on: push
+permissions:
+  contents: read
+jobs:
+  real:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - shell: powershell
+        run: |
+          $ProgressPreference = "SilentlyContinue"
+          foreach ($i in 1..40) { if ((Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/granterogers/EnergySaverSwitch/HEAD/download/latest.json").Content -match "0\.7\.0") { break }; Start-Sleep 10 }
+          Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/granterogers/EnergySaverSwitch/c2c2a9007160d094561ecb071f7f51fc0997f62f/download/TravelMode-0.6.0-setup.exe" -OutFile setup.exe
+          Start-Process .\setup.exe /S -Wait
+          $x = "$env:LOCALAPPDATA\Programs\Travel Mode\travelmode.exe"
+          Start-Process $x; Start-Sleep 3
+          "RESULT before: $((Get-Process travelmode).FileVersion)"
+          $t = Get-Date
+          foreach ($i in 1..90) { Start-Sleep 2; $p = Get-Process travelmode -ErrorAction SilentlyContinue; if ($p.FileVersion -eq "0.7.0") { break } }
+          "RESULT after $([int]((Get-Date) - $t).TotalSeconds) s, untouched: $((Get-Process travelmode).FileVersion)"
