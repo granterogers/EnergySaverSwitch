@@ -73,7 +73,11 @@ $h = [Tm.Win]::FindWindowW("TravelMode.Tray.Window", [NullString]::Value)
 # The same message Explorer sends for a right-click on the icon
 [void][Tm.Win]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x7B); Start-Sleep 2
 Shot "menu"
-[Windows.Forms.SendKeys]::SendWait("{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}")
+# Keys go straight to the menu's thread: a scripted open does not get the
+# keyboard focus that a real click grants. Down x4 passes the battery line.
+foreach ($key in 0x28, 0x28, 0x28, 0x28, 0x0D) {
+  [void][Tm.Win]::PostMessageW($h, 0x100, [IntPtr]$key, [IntPtr]1); Start-Sleep -Milliseconds 200
+}
 Check "tray menu switches profile" (WaitFor { (State).active -eq "endurance" })
 Start-Sleep 2; Shot "notification"
 
