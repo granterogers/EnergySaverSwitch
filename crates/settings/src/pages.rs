@@ -604,11 +604,18 @@ impl App {
             let o = vec![(Theme::System, "Same as Windows".into()), (Theme::Light, "Light".into()), (Theme::Dark, "Dark".into())];
             changed |= row(ui, "Appearance", "Colours of this window. The tray icon follows the taskbar.", |ui| choose(ui, "theme", &mut c.theme, &o));
         });
+        card(ui, |ui| {
+            changed |= toggle_row(ui, "Update automatically", "Looks for a new version on GitHub a few times a day. It installs while Travel Mode is set to Off and its windows are closed.", &mut self.config.auto_update);
+            if ui.button("Check for updates now").clicked() {
+                self.send(Command::Update);
+                self.notice = Some(("Checking. The answer appears as a notification.".into(), false));
+            }
+        });
         if changed {
             self.apply_theme(ui.ctx());
             self.touch();
         }
-        help(ui, &format!("Travel Mode {}. Works offline and sends nothing anywhere.", env!("CARGO_PKG_VERSION")));
+        help(ui, &format!("Travel Mode {}. Sends no information about you or this computer.", env!("CARGO_PKG_VERSION")));
     }
 
     fn advanced(&mut self, ui: &mut Ui) {

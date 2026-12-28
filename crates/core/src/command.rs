@@ -16,6 +16,8 @@ pub enum Command {
     BoostMinutes(u32),
     EndBoost,
     Restore,
+    /// Look for a newer version now.
+    Update,
     /// Restore and exit, used by the uninstaller.
     RestoreAndQuit,
 }
@@ -23,3 +25,7 @@ pub enum Command {
 /// A payload with this tag asks for the tray's smoothed discharge in
 /// milliwatts. The reply is the number, or 0 while it is unknown.
 pub const AVERAGE_TAG: usize = 0x544D_0002;
+
+/// Titles of our windows. The panel's differs from the tray's hidden window.
+pub const PANEL_TITLE: &str = "Travel Mode panel";
+pub const SETTINGS_TITLE: &str = "Travel Mode settings";

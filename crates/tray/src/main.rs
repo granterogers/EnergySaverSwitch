@@ -5,6 +5,8 @@ mod cli;
 #[cfg(windows)]
 mod shell;
 #[cfg(windows)]
+mod update;
+#[cfg(windows)]
 mod tray;
 
 fn main() -> std::process::ExitCode {

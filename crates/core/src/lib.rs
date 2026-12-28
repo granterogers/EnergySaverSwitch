@@ -11,6 +11,7 @@ pub mod icon;
 pub mod mock;
 pub mod rules;
 pub mod store;
+pub mod update;
 
 pub use backend::{Backend, BackendError, Key, Scope};
 pub use catalog::SettingId;

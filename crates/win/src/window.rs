@@ -8,9 +8,16 @@ fn find(title: &str) -> Option<HWND> {
     unsafe { FindWindowW(PCWSTR::null(), &HSTRING::from(title)).ok().filter(|h| !h.is_invalid()) }
 }
 
+fn visible(title: &str) -> Option<HWND> {
+    find(title).filter(|h| unsafe { IsWindowVisible(*h).as_bool() })
+}
+pub fn is_open(title: &str) -> bool {
+    visible(title).is_some()
+}
+
 /// Shows a window of ours that is already open.
 pub fn bring_forward(title: &str) -> bool {
-    let Some(h) = find(title).filter(|h| unsafe { IsWindowVisible(*h).as_bool() }) else { return false };
+    let Some(h) = visible(title) else { return false };
     unsafe {
         if IsIconic(h).as_bool() {
             let _ = ShowWindow(h, SW_RESTORE);

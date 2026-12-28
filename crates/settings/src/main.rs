@@ -19,7 +19,7 @@ use tm_core::{store, SettingId};
 use tm_win::GpuReport;
 use widgets::Icon;
 
-const TITLE: &str = "Travel Mode settings";
+use tm_core::command::SETTINGS_TITLE as TITLE;
 
 pub const PAGES: &[(Icon, &str, &str)] = &[
     (Icon::Profiles, "Profiles", "profiles"),

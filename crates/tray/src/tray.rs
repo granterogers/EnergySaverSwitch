@@ -4,13 +4,15 @@
 //! on a short-lived thread, one at a time, and reports back with a message.
 use crate::cli::describe;
 use crate::shell::*;
+use crate::update;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::Write;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use tm_core::battery::{duration_label, tooltip, Estimator, Reading, Runtime, Usage};
-use tm_core::command::{Command, AVERAGE_TAG, MESSAGE_TAG, WINDOW_CLASS};
+use tm_core::command::{Command, AVERAGE_TAG, MESSAGE_TAG, PANEL_TITLE, SETTINGS_TITLE, WINDOW_CLASS};
+use tm_core::update::{EVERY_SECONDS, RETRY_SECONDS};
 use tm_core::config::{Config, LeftClick, Paths, NORMAL_ID};
 use tm_core::engine::{now, Engine, Intent, Outcome, Report, State};
 use tm_core::icon::Mark;
@@ -29,6 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_DONE: u32 = WM_APP + 2;
+const WM_UPDATE: u32 = WM_APP + 3;
 const TIMER_SAMPLE: usize = 1;
 const TIMER_BOOST: usize = 2;
 const TIMER_DISPLAY: usize = 3;
@@ -57,6 +60,11 @@ struct Done {
     result: std::io::Result<Report>,
 }
 
+struct Checked {
+    manual: bool,
+    result: std::io::Result<Option<update::Ready>>,
+}
+
 struct App {
     hwnd: HWND,
     paths: Paths,
@@ -75,6 +83,10 @@ struct App {
     automation: Automation,
     icon: Option<HICON>,
     taskbar_created: u32,
+    checking: bool,
+    next_check: u64,
+    /// Downloaded and waiting for a quiet moment.
+    ready: Option<update::Ready>,
 }
 
 thread_local! {
@@ -141,6 +153,65 @@ impl App {
                 }
             }
         });
+    }
+
+    /// Nothing of the user's is changed and none of our windows is open.
+    fn quiet(&self) -> bool {
+        !self.busy && self.queue.is_empty() && self.state.active == NORMAL_ID && self.state.boost.is_none() && self.state.journal.is_empty()
+            && !tm_win::is_open(PANEL_TITLE) && !tm_win::is_open(SETTINGS_TITLE)
+    }
+
+    fn check_for_update(&mut self, manual: bool) {
+        if self.checking {
+            return;
+        }
+        self.checking = true;
+        self.next_check = now() + EVERY_SECONDS;
+        let (paths, hwnd) = (self.paths.clone(), self.hwnd.0 as isize);
+        std::thread::spawn(move || {
+            let done = Box::into_raw(Box::new(Checked { manual, result: update::find(&paths, manual) }));
+            unsafe {
+                if PostMessageW(Some(HWND(hwnd as *mut _)), WM_UPDATE, WPARAM(0), LPARAM(done as isize)).is_err() {
+                    drop(Box::from_raw(done));
+                }
+            }
+        });
+    }
+
+    fn checked(&mut self, c: Checked) {
+        self.checking = false;
+        match c.result {
+            Ok(Some(r)) => {
+                let version = r.release.version.clone();
+                self.ready = Some(r);
+                if c.manual && !self.quiet() {
+                    self.notify(&format!("Version {version} is ready"), "It installs when the slider is on Off and Travel Mode's windows are closed.", false);
+                }
+                self.update_when_quiet();
+            }
+            Ok(None) if c.manual => self.notify("Travel Mode is up to date", &format!("You have version {}.", update::VERSION), false),
+            Ok(None) => {}
+            Err(e) => {
+                self.next_check = now() + RETRY_SECONDS;
+                if c.manual {
+                    self.notify("Could not check for updates", &e.to_string(), true);
+                }
+            }
+        }
+    }
+
+    /// Installs a waiting update, or looks for one when it is time.
+    fn update_when_quiet(&mut self) {
+        if !self.quiet() {
+            return;
+        }
+        if let Some(r) = self.ready.take() {
+            if let Err(e) = update::start(&self.paths, &r) {
+                self.notify("The update could not be installed", &e.to_string(), true);
+            }
+        } else if self.config.auto_update && now() >= self.next_check && update::installed() {
+            self.check_for_update(false);
+        }
     }
 
     fn mode_name(&self) -> String {
@@ -261,6 +332,9 @@ impl App {
             _ if self.config.record_csv => 60,
             _ => 600,
         };
+        // The first check for updates and a waiting one should not take long.
+        let due = self.config.auto_update && self.next_check <= now() + 60 && !self.checking && update::installed();
+        let secs = if self.state.active == NORMAL_ID && (self.ready.is_some() || due) { secs.min(60) } else { secs };
         unsafe {
             SetCoalescableTimer(Some(self.hwnd), TIMER_SAMPLE, secs * 1000, None, secs * 100);
             match self.state.boost.as_ref().and_then(|b| b.until) {
@@ -321,6 +395,7 @@ impl App {
         }
         self.update_tip();
         self.schedule();
+        self.update_when_quiet();
     }
 
     fn reload(&mut self) {
@@ -367,6 +442,8 @@ impl App {
             Command::BoostMinutes(m) => self.submit(Job::Boost((m > 0).then(|| now() + u64::from(m.min(1440)) * 60), None)),
             Command::EndBoost => self.submit(Job::EndBoost),
             Command::Restore => self.choose(NORMAL_ID.into()),
+            Command::Update if update::installed() => self.check_for_update(true),
+            Command::Update => self.notify("This copy does not update itself", "Only the installed version does.", false),
             Command::RestoreAndQuit => self.submit(Job::Quit(false)),
         }
     }
@@ -447,6 +524,7 @@ fn finished(done: Done) {
     with(|a| {
         a.next();
         a.automate(); // circumstances may have changed during the job
+        a.update_when_quiet();
     });
 }
 
@@ -482,6 +560,7 @@ const ID_SETTINGS: usize = 162;
 const ID_DIAGNOSTICS: usize = 163;
 const ID_RESTORE: usize = 164;
 const ID_EXIT: usize = 165;
+const ID_UPDATE: usize = 166;
 const ID_NORMAL: usize = 999;
 const ID_PROFILE: usize = 1000;
 const ID_BOOST_APP: usize = 5000;
@@ -544,6 +623,7 @@ unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
     AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
     add(menu, MF_STRING, ID_SETTINGS, "Settings")?;
     add(menu, MF_STRING, ID_DIAGNOSTICS, "Power diagnostics")?;
+    add(menu, MF_STRING, ID_UPDATE, "Check for updates")?;
     add(menu, MF_STRING, ID_RESTORE, "Restore original settings")?;
     add(menu, MF_STRING, ID_EXIT, "Exit")?;
 
@@ -560,6 +640,7 @@ unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
         ID_SETTINGS => Some(open_settings("profiles")),
         ID_DIAGNOSTICS => Some(open_settings("diagnostics")),
         ID_EXIT => Some(request_exit()),
+        ID_UPDATE => with(|a| a.command(Command::Update)),
         ID_RESTORE => with(|a| {
             a.automation.manual();
             a.submit(Job::RestoreAndTell);
@@ -605,6 +686,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_DONE => {
             finished(*Box::from_raw(lp.0 as *mut Done));
+            LRESULT(0)
+        }
+        WM_UPDATE => {
+            let c = *Box::from_raw(lp.0 as *mut Checked);
+            with(|a| a.checked(c));
             LRESULT(0)
         }
         WM_TIMER => {
@@ -793,6 +879,9 @@ unsafe fn window(paths: Paths, engine: Engine, config: Config, config_error: Opt
         automation: Automation::default(),
         icon: None,
         taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
+        checking: false,
+        next_check: now() + 60,
+        ready: None,
         paths,
     };
     app.sample();
@@ -801,6 +890,12 @@ unsafe fn window(paths: Paths, engine: Engine, config: Config, config_error: Opt
     app.update_icon(NIM_ADD);
     if let Some(e) = config_error {
         app.notify("Using default settings for now", &format!("Your settings file could not be read and was left untouched. {e}"), true);
+    }
+    let mut last = update::attempt(&app.paths);
+    if last.version == update::VERSION && !last.announced {
+        last.announced = true;
+        update::remember(&app.paths, &last);
+        app.notify("Travel Mode was updated", &format!("You now have version {}.", update::VERSION), false);
     }
     app.submit(Job::Recover);
     app.schedule();

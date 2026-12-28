@@ -34,12 +34,14 @@ mod scheme;
 #[cfg(windows)]
 mod telemetry;
 #[cfg(windows)]
+mod update;
+#[cfg(windows)]
 mod window;
 #[cfg(windows)]
 mod wmi;
 
 #[cfg(windows)]
-pub use {os::*, window::*};
+pub use {os::*, update::*, window::*};
 
 #[cfg(not(windows))]
 mod preview;

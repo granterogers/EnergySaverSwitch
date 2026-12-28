@@ -3,6 +3,7 @@
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
+!include "FileFunc.nsh"
 Name "Travel Mode"
 OutFile "${OUT}"
 RequestExecutionLevel user
@@ -31,6 +32,22 @@ Function .onInit
     MessageBox MB_OK|MB_ICONSTOP "Travel Mode needs 64-bit Windows 11." /SD IDOK
     Abort
   ${EndIf}
+FunctionEnd
+
+; The app updates itself with /S /UPDATE. Whatever happens, a copy runs afterwards.
+Function StartAfterUpdate
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/UPDATE" $R1
+  IfErrors done
+  Exec '"$INSTDIR\travelmode.exe"'
+  done:
+FunctionEnd
+Function .onInstSuccess
+  Call StartAfterUpdate
+FunctionEnd
+Function .onInstFailed
+  Call StartAfterUpdate
 FunctionEnd
 
 Section
@@ -63,6 +80,8 @@ Section "Uninstall"
     Abort
     go:
   ${EndIf}
+  RMDir /r "$LOCALAPPDATA\TravelMode\data\update"
+  Delete "$LOCALAPPDATA\TravelMode\data\update.json*"
   Delete "$INSTDIR\travelmode.exe"
   Delete "$INSTDIR\travelmode-settings.exe"
   Delete "$INSTDIR\recovery.md"

@@ -202,6 +202,8 @@ pub struct Config {
     pub left_click: LeftClick,
     pub theme: Theme,
     pub notify_on_switch: bool,
+    /// Install new versions while Travel Mode is switched off.
+    pub auto_update: bool,
     /// Put the original settings back when the app exits.
     pub restore_on_exit: bool,
     /// Seconds between battery samples while on battery.
@@ -225,6 +227,7 @@ impl Default for Config {
             left_click: LeftClick::Settings,
             theme: Theme::System,
             notify_on_switch: true,
+            auto_update: true,
             restore_on_exit: true,
             sample_seconds: 30,
             reserve_percent: 5,

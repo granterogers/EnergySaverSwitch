@@ -1,4 +1,5 @@
 # Installs, uses, upgrades and removes the real installer on a disposable machine.
+param([string]$Bin = "target/x86_64-pc-windows-msvc/release")
 $ErrorActionPreference = "Stop"
 Remove-Item Env:TRAVELMODE_DATA -ErrorAction SilentlyContinue
 $setup = (Get-ChildItem dist\*setup.exe).FullName
@@ -19,7 +20,38 @@ $tray.Refresh()
 Check "upgrade stops the old copy" $tray.HasExited
 Check "upgrade restores first" ((Plan) -eq $before)
 Check "upgrade keeps sign-in entry" ($null -ne (Get-ItemProperty $run).TravelMode)
-Start-Process "$dir\travelmode.exe"; Start-Sleep 3
+
+# The app updates itself, from a pretend release served by this computer
+$site = New-Item -ItemType Directory -Force "$env:TEMP\tm-site"
+$nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+if (-not (Test-Path $nsis)) { $nsis = (Get-Command makensis).Source }
+& $nsis /V1 /DVERSION=99.0.0 "/DBIN=$(Resolve-Path $Bin)" "/DOUT=$site\TravelMode-99.0.0-setup.exe" packaging\installer.nsi
+$good = (Get-FileHash "$site\TravelMode-99.0.0-setup.exe").Hash
+function Offer($hash) { [IO.File]::WriteAllText("$site\latest.json", (@{ version = "99.0.0"; sha256 = $hash } | ConvertTo-Json)) }
+function Installed { (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TravelMode).DisplayVersion }
+function WaitFor($what, $seconds = 40) { foreach ($i in 1..($seconds * 2)) { if (& $what) { return $true }; Start-Sleep -Milliseconds 500 }; $false }
+$log = "$env:TEMP\tm-site.log"
+$server = Start-Process python "-m http.server 8799 --bind 127.0.0.1 --directory `"$site`"" -PassThru -WindowStyle Hidden -RedirectStandardError $log
+$env:TRAVELMODE_UPDATE_BASE = "http://127.0.0.1:8799/"
+$original = Installed
+$tray = Start-Process "$dir\travelmode.exe" -PassThru; Start-Sleep 3
+Offer ("0" * 64)
+Start-Process "$dir\travelmode.exe" "--update" -Wait
+Check "downloads the offered version" (WaitFor { (Get-Content $log -Raw) -match "setup.exe" })
+Start-Sleep 5; $tray.Refresh()
+Check "a wrong fingerprint is refused" ((Installed) -eq $original -and -not $tray.HasExited)
+Offer $good
+Start-Process "$dir\travelmode.exe" "--on" -Wait; Start-Sleep 3
+Start-Process "$dir\travelmode.exe" "--update" -Wait; Start-Sleep 8
+$tray.Refresh()
+Check "an update waits while Power Saving is on" ((Installed) -eq $original -and -not $tray.HasExited)
+Start-Process "$dir\travelmode.exe" "--restore" -Wait
+Check "it installs once switched off" (WaitFor { (Installed) -eq "99.0.0" })
+Check "the new copy starts by itself" (WaitFor { $p = Get-Process travelmode -ErrorAction SilentlyContinue; $p -and $p.Id -ne $tray.Id })
+Check "the update leaves the plan alone" ((Plan) -eq $before)
+Check "the update keeps the sign-in entry" ($null -ne (Get-ItemProperty $run).TravelMode)
+Remove-Item Env:TRAVELMODE_UPDATE_BASE; $server | Stop-Process
+
 Start-Process "$dir\travelmode.exe" "--on" -Wait; Start-Sleep 3
 Start-Process "$dir\uninstall.exe" "/S _?=$dir" -Wait
 Check "uninstall restores the plan" ((Plan) -eq $before)

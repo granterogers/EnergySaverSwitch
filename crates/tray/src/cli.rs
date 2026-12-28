@@ -11,6 +11,7 @@ const HELP: &str = "Travel Mode
   travelmode --on            Switch Power Saving on
   travelmode --restore       Switch it off and put the original settings back
   travelmode --status        Show what this computer supports. Changes nothing.
+  travelmode --update        Look for a new version now
   travelmode --quit          Restore and stop the tray icon
   travelmode --uninstall     Restore, stop the tray icon and remove the sign-in entry
 
@@ -164,6 +165,11 @@ pub fn run(args: &[String]) -> ExitCode {
         ["--restore"] => switch("normal", Command::Restore),
         ["--on"] => switch(POWER_SAVING_ID, Command::Activate(POWER_SAVING_ID.into())),
         ["--status"] => status(),
+        ["--update"] => {
+            let sent = tm_win::send_command(&Command::Update);
+            println!("{}", if sent { "Checking. The answer appears as a notification." } else { "Start Travel Mode first." });
+            ExitCode::from(if sent { 0 } else { 2 })
+        }
         ["--quit"] => quit(),
         ["--uninstall"] => uninstall(),
         _ => {

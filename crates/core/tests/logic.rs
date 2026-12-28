@@ -372,3 +372,20 @@ fn a_file_without_profiles_matches_its_stop() {
     let c = Config::load(&path).unwrap();
     assert_eq!((c.level, c.saving().settings.clone()), (2, level_settings(2)));
 }
+
+#[test]
+fn updates_accept_only_newer_well_formed_releases() {
+    use tm_core::update::*;
+    let hash = "0a".repeat(32);
+    let parse = |v: &str, h: &str| Release::parse(format!(r#"{{"version":"{v}","sha256":"{h}"}}"#).as_bytes());
+    let r = parse("0.10.0", &hash).unwrap();
+    assert!(r.newer_than("0.9.9") && !r.newer_than("0.10.0") && !r.newer_than("1.0.0"));
+    assert!(r.matches(&[0x0a; 32]) && !r.matches(&[0x0b; 32]) && !r.matches(&[]));
+    assert_eq!(r.file(), "TravelMode-0.10.0-setup.exe");
+    for v in ["1.0", "1.0.0.0", "../x", "1.0.0/..", "1.0.+1", "", "1..0"] {
+        assert!(parse(v, &hash).is_none(), "{v}");
+    }
+    assert!(parse("1.0.0", "abc").is_none() && Release::parse(b"<html>").is_none());
+    let a = Attempt { version: "0.10.0".into(), at: 1000, announced: false };
+    assert!(a.blocks(&r, 2000) && !a.blocks(&r, 1000 + 86_400) && !a.blocks(&parse("0.10.1", &hash).unwrap(), 2000));
+}
