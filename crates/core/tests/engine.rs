@@ -15,6 +15,7 @@ fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let e = Engine::open(dir.path().join("state.json")).unwrap();
     let mut c = Config::default();
+    c.set_level(3);
     c.profiles.insert(0, balanced());
     Rig { m: Mock::laptop(), e, c, dir }
 }

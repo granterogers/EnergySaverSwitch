@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub const CONFIG_VERSION: u32 = 1;
+pub const CONFIG_VERSION: u32 = 2;
 pub const NORMAL_ID: &str = "normal";
 /// Stored in state files since 0.1, so it keeps its first name.
 pub const POWER_SAVING_ID: &str = "endurance";
@@ -61,23 +61,57 @@ fn yes() -> bool {
     true
 }
 
+/// Stops on the slider after "Off".
+pub const LEVELS: [&str; 4] = ["Light", "Medium", "Strong", "Maximum"];
+pub const MAX_LEVEL: u8 = LEVELS.len() as u8;
+
+/// What each stop changes. Every stop saves at least as much as the one before.
+/// The refresh rate is left out because changing it blanks the screen and asks
+/// for confirmation.
+pub fn level_settings(level: u8) -> BTreeMap<SettingId, Choice> {
+    use Choice::*;
+    use SettingId::*;
+    match level {
+        0 | 1 => [(PowerMode, Set(0)), (Brightness, AtMost(80)), (DisplayTimeout, AtMost(300))].into(),
+        2 => [
+            (PowerMode, Set(0)),
+            (Brightness, AtMost(60)),
+            (DisplayTimeout, AtMost(180)),
+            (ProcessorEpp, Set(70)),
+            (ProcessorEppClass1, Set(70)),
+        ]
+        .into(),
+        3 => [
+            (PowerMode, Set(0)),
+            (Brightness, AtMost(45)), // Energy Saver, when Windows starts it, dims this by a further 30%
+            (DisplayTimeout, AtMost(60)),
+            (EnergySaverThreshold, Set(100)),
+            (ProcessorEpp, Set(85)),
+            (ProcessorEppClass1, Set(85)),
+        ]
+        .into(),
+        _ => [
+            (PowerMode, Set(0)),
+            (Brightness, AtMost(30)),
+            (DisplayTimeout, AtMost(60)),
+            (EnergySaverThreshold, Set(100)),
+            (ProcessorEpp, Set(100)),
+            (ProcessorEppClass1, Set(100)),
+            (ProcessorBoost, Set(0)),
+            (PcieLinkPower, Set(2)),
+            (WifiPowerSaving, Set(3)),
+        ]
+        .into(),
+    }
+}
+
 impl Profile {
     /// The one mode people switch on. Everything in it can be edited.
     pub fn power_saving() -> Self {
-        use Choice::*;
-        use SettingId::*;
         Profile {
             id: POWER_SAVING_ID.into(),
             name: "Power Saving".into(),
-            settings: [
-                (PowerMode, Set(0)),
-                (Brightness, AtMost(45)), // Energy Saver, when Windows starts it, dims this by a further 30%
-                (DisplayTimeout, AtMost(60)),
-                (EnergySaverThreshold, Set(100)),
-                (ProcessorEpp, Set(85)),
-                (ProcessorEppClass1, Set(85)),
-            ]
-            .into(),
+            settings: level_settings(MAX_LEVEL),
             external_power: true,
             efficient_apps: vec![],
         }
@@ -113,8 +147,9 @@ impl Profile {
 #[serde(rename_all = "snake_case")]
 pub enum LeftClick {
     Menu,
-    #[default]
     Toggle,
+    /// Opens the slider.
+    #[default]
     Settings,
 }
 
@@ -153,6 +188,8 @@ impl PowerBank {
 pub struct Config {
     pub version: u32,
     pub profiles: Vec<Profile>,
+    /// Last slider stop, from 1 to `MAX_LEVEL`.
+    pub level: u8,
     pub rules: Vec<Rule>,
     pub left_click: LeftClick,
     pub theme: Theme,
@@ -174,8 +211,9 @@ impl Default for Config {
         Config {
             version: CONFIG_VERSION,
             profiles: vec![Profile::power_saving()],
+            level: MAX_LEVEL,
             rules: vec![],
-            left_click: LeftClick::Toggle,
+            left_click: LeftClick::Settings,
             theme: Theme::System,
             notify_on_switch: true,
             restore_on_exit: true,
@@ -187,6 +225,11 @@ impl Default for Config {
             boost_apps: vec![],
         }
     }
+}
+
+/// Whether the slider decides this setting. The last stop uses all of them.
+pub fn on_slider(id: SettingId) -> bool {
+    level_settings(MAX_LEVEL).contains_key(&id)
 }
 
 impl Config {
@@ -205,6 +248,15 @@ impl Config {
         let mut c: Config = serde_json::from_value(raw)?;
         c.version = CONFIG_VERSION;
         c.repair();
+        if version < 2 {
+            // The slider arrived with version 2. Untouched settings move to the
+            // new recommendation; edited ones stay.
+            c.left_click = LeftClick::Settings;
+            c.level = 3;
+            if c.current_level() == Some(3) {
+                c.set_level(MAX_LEVEL);
+            }
+        }
         Ok(c)
     }
 
@@ -225,6 +277,7 @@ impl Config {
         for r in self.rules.iter_mut().filter(|r| r.profile != NORMAL_ID) {
             r.profile = POWER_SAVING_ID.into();
         }
+        self.level = self.level.clamp(1, MAX_LEVEL);
         self.sample_seconds = self.sample_seconds.clamp(10, 600);
         self.reserve_percent = self.reserve_percent.min(50);
         self.rule_cooldown_seconds = self.rule_cooldown_seconds.clamp(10, 3600);
@@ -241,6 +294,25 @@ impl Config {
     pub fn saving_mut(&mut self) -> &mut Profile {
         let i = self.profiles.iter().position(|p| p.id == POWER_SAVING_ID).unwrap_or(0);
         &mut self.profiles[i]
+    }
+
+    /// Moves the slider. Settings that no stop uses, such as the lid or
+    /// efficient apps, are left as they are.
+    pub fn set_level(&mut self, level: u8) {
+        self.level = level.clamp(1, MAX_LEVEL);
+        let new = level_settings(self.level);
+        let p = self.saving_mut();
+        p.settings.retain(|id, _| !on_slider(*id));
+        p.settings.extend(new);
+    }
+
+    /// The stop that matches the settings, or `None` once they were edited.
+    pub fn current_level(&self) -> Option<u8> {
+        let mut now = self.saving().settings.clone();
+        now.retain(|id, _| on_slider(*id));
+        let matches = |l: &u8| level_settings(*l) == now;
+        // Prefer the remembered stop.
+        Some(self.level).filter(matches).or_else(|| (1..=MAX_LEVEL).find(matches))
     }
 
     pub fn display_name(&self, id: &str) -> String {

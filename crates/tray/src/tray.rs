@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use tm_core::battery::{duration_label, tooltip, Estimator, Reading, Runtime, Usage};
 use tm_core::command::{Command, AVERAGE_TAG, MESSAGE_TAG, WINDOW_CLASS};
-use tm_core::config::{Config, LeftClick, Paths, NORMAL_ID};
+use tm_core::config::{Config, LeftClick, Paths, LEVELS, NORMAL_ID};
 use tm_core::engine::{now, Engine, Intent, Outcome, Report, State};
 use tm_core::icon::Mark;
 use tm_core::rules::{watched_apps, Automation, Facts};
@@ -39,6 +39,8 @@ enum Job {
     Refresh,
     /// Profile identifier and whether a rule asked for it.
     Activate(String, bool),
+    /// The settings of the active mode were edited.
+    Edited(String),
     /// Restore on request and show the outcome.
     RestoreAndTell,
     Portable(bool),
@@ -87,7 +89,7 @@ fn execute(e: &mut Engine, b: &dyn Backend, c: &Config, job: &Job) -> std::io::R
     match job {
         Job::Recover => e.recover(b, c),
         Job::Refresh => e.refresh(b, c),
-        Job::Activate(id, _) => {
+        Job::Activate(id, _) | Job::Edited(id) => {
             e.state.boost = None;
             e.activate(b, c.profile(id), Intent::Explicit)
         }
@@ -332,7 +334,7 @@ impl App {
                     self.automation.prime(&self.config.rules, &f);
                 }
                 if edited {
-                    self.submit(Job::Activate(self.state.active.clone(), true));
+                    self.submit(Job::Edited(self.state.active.clone()));
                 }
                 self.update_icon(NIM_MODIFY);
                 self.schedule();
@@ -425,13 +427,16 @@ fn finished(done: Done) {
                         _ if a.state.boost.is_some() => "Your original settings are back for now.",
                         (_, NORMAL_ID) if kept => "Original settings restored. Changes you made yourself were kept.",
                         (_, NORMAL_ID) => "Original settings restored.",
-                        (Job::Activate(_, true), _) => "Switched automatically by one of your rules or edits.",
+                        (Job::Activate(_, true), _) => "Switched automatically by one of your rules.",
                         _ if a.config.left_click == LeftClick::Toggle => "Click the icon again for your own settings.",
                         _ => "Choose Normal to get your own settings back.",
                     };
                     a.notify(&title, text, false);
                 }
             });
+        }
+        Job::Edited(_) if report.problems() > 0 => {
+            with(|a| a.notify("Power Saving", "Some settings could not be changed. See Power diagnostics for details.", true));
         }
         _ => {}
     }
@@ -511,7 +516,8 @@ unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
     add(menu, MF_STRING, ID_NORMAL, "Normal")?;
     let mut selected = ID_NORMAL;
     for (i, p) in config.profiles.iter().enumerate() {
-        add(menu, MF_STRING, ID_PROFILE + i, &config.display_name(&p.id))?;
+        let level = config.current_level().map_or("custom", |l| LEVELS[l as usize - 1]).to_lowercase();
+        add(menu, MF_STRING, ID_PROFILE + i, &format!("{}, {level}", config.display_name(&p.id)))?;
         if p.id == state.active {
             selected = ID_PROFILE + i;
         }

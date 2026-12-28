@@ -223,7 +223,7 @@ fn config_round_trip_repair_and_version_guard() {
     assert_eq!(Config::load(&path).unwrap(), c);
     std::fs::write(&path, r#"{"sample_seconds":1,"default_travel":"ghost"}"#).unwrap();
     let old = Config::load(&path).unwrap();
-    assert_eq!((old.version, old.profiles.len(), old.sample_seconds), (1, 1, 10));
+    assert_eq!((old.version, old.profiles.len(), old.sample_seconds), (2, 1, 10));
     std::fs::write(&path, r#"{"version":99}"#).unwrap();
     assert!(Config::load(&path).is_err());
 }
@@ -269,4 +269,55 @@ fn icons_differ_by_mode_and_render_at_all_sizes() {
             }
         }
     }
+}
+
+#[test]
+fn slider_stops_are_valid_and_each_saves_at_least_as_much() {
+    // Higher means more saving, for every setting on the slider.
+    fn saving(id: SettingId, c: Option<&Choice>) -> i64 {
+        let Some(c) = c else { return -1 };
+        let v = i64::from(c.amount());
+        match id {
+            SettingId::PowerMode | SettingId::ProcessorBoost | SettingId::Brightness => 1000 - v,
+            SettingId::DisplayTimeout => 100_000 - v,
+            _ => v,
+        }
+    }
+    let mut c = Config::default();
+    assert_eq!(c.current_level(), Some(MAX_LEVEL));
+    for l in 1..=MAX_LEVEL {
+        c.set_level(l);
+        c.saving().validate().unwrap();
+        assert_eq!(c.current_level(), Some(l));
+        for id in level_settings(MAX_LEVEL).keys().filter(|_| l > 1) {
+            let (a, b) = (level_settings(l - 1), level_settings(l));
+            assert!(saving(*id, b.get(id)) >= saving(*id, a.get(id)), "{id:?} at {l}");
+        }
+    }
+}
+
+#[test]
+fn slider_replaces_its_own_settings_and_keeps_the_rest() {
+    let mut c = Config::default();
+    c.saving_mut().settings.insert(SettingId::LidAction, Choice::Set(1));
+    assert_eq!(c.current_level(), Some(MAX_LEVEL), "a setting outside the slider is not an edit of it");
+    c.saving_mut().settings.insert(SettingId::Brightness, Choice::AtMost(55));
+    assert_eq!(c.current_level(), None);
+    c.set_level(2);
+    assert_eq!(c.current_level(), Some(2));
+    assert_eq!(c.saving().settings[&SettingId::LidAction], Choice::Set(1));
+    assert!(!c.saving().settings.contains_key(&SettingId::ProcessorBoost));
+}
+
+#[test]
+fn upgrading_moves_untouched_settings_to_maximum() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let mut c = Config::default();
+    c.set_level(3);
+    let mut raw = serde_json::to_value(&c).unwrap();
+    raw["version"] = 1.into();
+    raw.as_object_mut().unwrap().remove("level");
+    std::fs::write(&path, raw.to_string()).unwrap();
+    assert_eq!(Config::load(&path).unwrap().current_level(), Some(MAX_LEVEL));
 }

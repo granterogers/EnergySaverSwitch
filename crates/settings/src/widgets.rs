@@ -211,3 +211,60 @@ pub fn icon(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
         }
     }
 }
+
+/// Slider with named stops. Returns the new stop once the user lets go, so
+/// dragging across does not apply every stop on the way.
+pub fn stops(ui: &mut Ui, label: &str, value: usize, names: &[&str]) -> Option<usize> {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 84.0), Sense::click_and_drag());
+    let last = names.len() - 1;
+    let (left, right, y) = (rect.left() + 30.0, rect.right() - 30.0, rect.top() + 26.0);
+    let x = |i: f32| egui::lerp(left..=right, i / last as f32);
+    let near = |p: Pos2| ((p.x - left) / (right - left) * last as f32).clamp(0.0, last as f32);
+
+    let mut chosen = None;
+    if r.clicked() || r.drag_stopped() {
+        r.request_focus();
+        chosen = r.interact_pointer_pos().map(|p| near(p).round() as usize);
+    }
+    if r.has_focus() {
+        ui.memory_mut(|m| m.set_focus_lock_filter(r.id, egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
+        let step = ui.input(|i| {
+            i.num_presses(egui::Key::ArrowRight) as i64 - i.num_presses(egui::Key::ArrowLeft) as i64
+        });
+        if step != 0 {
+            chosen = Some((value as i64 + step).clamp(0, last as i64) as usize);
+        }
+    }
+    r.widget_info(|| {
+        let mut w = WidgetInfo::slider(ui.is_enabled(), value as f64, label);
+        w.current_text_value = Some(names[value].to_string());
+        w
+    });
+
+    let p = palette(ui);
+    let at = match r.interact_pointer_pos().filter(|_| r.dragged()) {
+        Some(p) => near(p),
+        None => ui.ctx().animate_value_with_time(r.id, chosen.unwrap_or(value) as f32, 0.12),
+    };
+    let bar = |a: f32, b: f32| Rect::from_min_max(pos2(a - 6.0, y - 6.0), pos2(b + 6.0, y + 6.0));
+    ui.painter().rect_filled(bar(left, right), 6.0, p.control);
+    if at > 0.01 {
+        ui.painter().rect_filled(bar(left, x(at)), 6.0, ORANGE);
+    }
+    for (i, n) in names.iter().enumerate() {
+        let c = pos2(x(i as f32), y);
+        let passed = i as f32 <= at && at > 0.01;
+        ui.painter().circle_filled(c, 3.0, if passed { Color32::WHITE } else { p.muted });
+        let on = at.round() as usize == i;
+        let (font, color) = if on { (bold(14.0), p.text) } else { (medium(13.0), p.muted) };
+        ui.painter().text(pos2(c.x, y + 38.0), egui::Align2::CENTER_CENTER, n, font, color);
+    }
+    let c = pos2(x(at), y);
+    ui.painter().circle_filled(c, 15.0, if at > 0.5 { ORANGE } else { p.muted });
+    ui.painter().circle_filled(c, 6.0, Color32::WHITE);
+    if r.has_focus() {
+        ui.painter().circle_stroke(c, 18.0, Stroke::new(2.0, p.text));
+    }
+    r.on_hover_cursor(egui::CursorIcon::PointingHand);
+    chosen.filter(|c| *c != value)
+}

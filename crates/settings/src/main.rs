@@ -18,9 +18,12 @@ use tm_core::{store, SettingId};
 use tm_win::GpuReport;
 use widgets::Icon;
 
+const SIMPLE: [f32; 2] = [640.0, 640.0];
+const FULL: [f32; 2] = [1080.0, 740.0];
+
 pub const PAGES: &[(Icon, &str, &str)] = &[
-    (Icon::Overview, "Overview", "overview"),
-    (Icon::Profiles, "Power Saving", "saving"),
+    (Icon::Overview, "Back to the slider", "overview"),
+    (Icon::Profiles, "What gets changed", "saving"),
     (Icon::Processor, "Processor", "processor"),
     (Icon::Graphics, "Graphics", "graphics"),
     (Icon::Display, "Display", "display"),
@@ -69,6 +72,8 @@ pub struct App {
     /// Set when the file could not be read. Nothing is saved until resolved.
     pub config_error: Option<String>,
     pub page: Icon,
+    /// Shows every page. Otherwise only the slider.
+    pub advanced: bool,
     pub live: Live,
     pub loaded: bool,
     pub capabilities: HashMap<SettingId, Capability>,
@@ -140,6 +145,7 @@ impl App {
             config,
             config_error,
             page,
+            advanced: page != Icon::Overview,
             live: Live::default(),
             loaded: false,
             capabilities: HashMap::new(),
@@ -157,6 +163,12 @@ impl App {
         };
         app.apply_theme(&cc.egui_ctx);
         app
+    }
+
+    pub fn show_advanced(&mut self, ctx: &egui::Context, on: bool) {
+        self.advanced = on;
+        self.page = if on { Icon::Profiles } else { Icon::Overview };
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(if on { FULL } else { SIMPLE }.into()));
     }
 
     pub fn apply_theme(&self, ctx: &egui::Context) {
@@ -226,8 +238,12 @@ impl App {
                 let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
                 r.widget_info(|| WidgetInfo::selected(Role::Tab, true, selected, *label));
                 if r.clicked() {
-                    self.page = *ic;
                     self.notice = None;
+                    if *ic == Icon::Overview {
+                        self.show_advanced(ui.ctx(), false);
+                    } else {
+                        self.page = *ic;
+                    }
                 }
                 let fill = if selected { p.control } else if r.hovered() || r.has_focus() { p.hover.gamma_multiply(0.5) } else { Color32::TRANSPARENT };
                 ui.painter().rect_filled(rect, 7.0, fill);
@@ -249,17 +265,19 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.receive();
         let p = theme::palette(ui);
-        egui::Panel::left("nav")
+        if self.advanced {
+            egui::Panel::left("nav")
             .resizable(false)
             .show_separator_line(false)
             .exact_size(246.0)
             .frame(Frame::new().fill(p.side).inner_margin(Margin::symmetric(10, 0)))
             .show(ui, |ui| self.sidebar(ui));
+        }
         egui::CentralPanel::default().frame(Frame::new().fill(p.page)).show(ui, |ui| {
             ScrollArea::vertical().id_salt(PAGES.iter().position(|x| x.0 == self.page)).auto_shrink(false).show(ui, |ui| {
                 Frame::new().inner_margin(Margin { left: 32, right: 32, top: 26, bottom: 32 }).show(ui, |ui| {
                     ui.set_max_width(ui.available_width().min(820.0));
-                    let label = PAGES.iter().find(|x| x.0 == self.page).map_or("", |x| x.1);
+                    let label = if self.page == Icon::Overview { "Travel Mode" } else { PAGES.iter().find(|x| x.0 == self.page).map_or("", |x| x.1) };
                     ui.label(RichText::new(label).heading().color(p.text));
                     ui.add_space(8.0);
                     self.banners(ui);
@@ -304,7 +322,7 @@ fn main() -> eframe::Result {
     let page = PAGES.iter().find(|p| p.2 == arg).map_or(Icon::Overview, |p| p.0);
     let icon = egui::IconData { rgba: tm_core::icon::render(64, tm_core::icon::Mark::Saving, tm_core::icon::DARK), width: 64, height: 64 };
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1080.0, 740.0]).with_min_inner_size([820.0, 520.0]).with_icon(icon),
+        viewport: egui::ViewportBuilder::default().with_inner_size(if page == Icon::Overview { SIMPLE } else { FULL }).with_min_inner_size([560.0, 480.0]).with_icon(icon),
         centered: true,
         #[cfg(windows)]
         renderer: eframe::Renderer::Wgpu,

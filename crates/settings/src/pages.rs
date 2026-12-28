@@ -2,7 +2,7 @@
 use crate::theme::{self, palette};
 use crate::widgets::*;
 use crate::App;
-use eframe::egui::{self, vec2, Color32, Margin, RichText, Sense, Stroke, Ui, Role, WidgetInfo};
+use eframe::egui::{self, vec2, Margin, RichText, Sense, Stroke, Ui, Role, WidgetInfo};
 use tm_core::battery::{duration_label, Runtime};
 use tm_core::catalog::{is_protected_process, seconds_label, Category, Kind, SettingDef, CATALOG, GUIDED};
 use tm_core::command::Command;
@@ -140,53 +140,61 @@ impl App {
                 });
             });
         }
-        ui.add_space(6.0);
-        let n = self.config.saving().settings.len() + self.config.saving().efficient_apps.len();
-        let options = [
-            (NORMAL_ID.to_string(), "Normal", "Your own settings".to_string()),
-            (POWER_SAVING_ID.to_string(), "Power Saving", format!("{n} setting{} changed", if n == 1 { "" } else { "s" })),
-        ];
-        let width = ((ui.available_width() - 10.0) / 2.0).max(180.0);
-        ui.horizontal_wrapped(|ui| {
-            for (id, label, sub) in options {
-                if self.tile(ui, width, label, &sub, !boosting && state.active == id) {
-                    self.live.state.active = id.clone(); // confirmed by the next reading
-                    self.live.state.boost = None;
-                    self.send(Command::Activate(id));
-                }
-            }
-        });
-        ui.add_space(8.0);
-        card(ui, |ui| {
-            row(ui, "Choose what Power Saving changes", "Brightness, screen, processor and more. Each can also be left alone.", |ui| {
-                if ui.button("Change settings").clicked() {
-                    self.page = Icon::Profiles;
-                }
-            });
-        });
-        card(ui, |ui| {
-            if boosting {
+        if boosting {
+            card(ui, |ui| {
                 row(ui, "Performance boost is on", "Your original settings are back for now. Power Saving returns when the boost ends.", |ui| {
                     if ui.button("End boost").clicked() {
                         self.send(Command::EndBoost);
                     }
                 });
+            });
+        }
+        card(ui, |ui| self.slider(ui, state.active != NORMAL_ID || boosting));
+        ui.add_space(4.0);
+        if !self.advanced && ui.button("Advanced settings").clicked() {
+            self.show_advanced(ui.ctx(), true);
+        }
+    }
+
+    fn slider(&mut self, ui: &mut Ui, on: bool) {
+        title(ui, "How much power to save");
+        ui.add_space(12.0);
+        let mut names = vec!["Off"];
+        names.extend(LEVELS);
+        let stop = if on { self.config.level as usize } else { 0 };
+        if let Some(new) = stops(ui, "How much power to save", stop, &names) {
+            self.live.state.boost = None;
+            if new == 0 {
+                self.live.state.active = NORMAL_ID.into(); // confirmed by the next reading
+                self.send(Command::Activate(NORMAL_ID.into()));
             } else {
-                row(ui, "Performance boost", "Bring back your original settings for a while, then return to Power Saving.", |ui| {
-                    ui.add_enabled_ui(state.active != NORMAL_ID, |ui| {
-                        egui::ComboBox::from_id_salt("boost").selected_text("Boost for…").show_ui(ui, |ui| {
-                            for (m, t) in [(5, "5 minutes"), (15, "15 minutes"), (30, "30 minutes"), (60, "1 hour"), (0, "Until I end it")] {
-                                if ui.selectable_label(false, t).clicked() {
-                                    self.send(Command::BoostMinutes(m));
-                                }
-                            }
-                        });
-                    });
-                });
+                self.config.set_level(new as u8);
+                self.save_now(); // the tray applies this at once if it is on
+                if !on {
+                    self.live.state.active = POWER_SAVING_ID.into();
+                    self.send(Command::Activate(POWER_SAVING_ID.into()));
+                }
             }
-            ui.add_space(8.0);
-            self.portable_row(ui);
-        });
+            return;
+        }
+        ui.add_space(4.0);
+        if !on {
+            name(ui, "Your own settings");
+            help(ui, "Nothing is changed. Move the slider to start saving.");
+            return;
+        }
+        let edited = self.config.current_level().is_none();
+        let (head, text) = match self.config.level {
+            _ if edited => ("Your own mix", "You changed some settings under Advanced. Moving the slider replaces them."),
+            1 => ("A little dimmer", "The screen and power mode save a little. Apps still feel quick."),
+            2 => ("Everyday saving", "A dimmer screen and a gentler processor."),
+            3 => ("Browsing and writing", "A dim screen that turns off after a minute without use, and a slower processor."),
+            _ => ("Films, or making the battery last", "The dimmest screen and the slowest processor. Apps feel slower."),
+        };
+        name(ui, head);
+        help(ui, text);
+        ui.add_space(6.0);
+        help(ui, "Films keep the screen on. You can change the brightness with your keyboard at any time.");
     }
 
     fn portable_row(&mut self, ui: &mut Ui) {
@@ -213,31 +221,6 @@ impl App {
         }
         let text = percent.map_or("–".into(), |v| format!("{v}%"));
         ui.painter().text(c + vec2(0.0, 1.0), egui::Align2::CENTER_CENTER, text, theme::bold(27.0), p.text);
-    }
-
-    fn tile(&self, ui: &mut Ui, width: f32, label: &str, sub: &str, on: bool) -> bool {
-        let (rect, r) = ui.allocate_exact_size(vec2(width, 68.0), Sense::click());
-        r.widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), on, label));
-        let p = palette(ui);
-        let fill = if r.hovered() { p.hover } else { p.control };
-        ui.painter().rect_filled(rect, 9.0, fill);
-        if on {
-            ui.painter().rect_stroke(rect, 9.0, Stroke::new(2.5, theme::ORANGE), egui::StrokeKind::Inside);
-            ui.painter().circle_filled(rect.right_top() + vec2(-20.0, 20.0), 5.0, theme::ORANGE);
-        }
-        if r.has_focus() {
-            ui.painter().rect_stroke(rect.expand(2.0), 11.0, Stroke::new(2.0, p.text), egui::StrokeKind::Middle);
-        }
-        let (c, m) = (p.text, p.muted);
-        let text = |s: &str, font: egui::FontId, color: Color32, y: f32| {
-            let mut job = egui::text::LayoutJob::simple_singleline(s.into(), font, color);
-            job.wrap = egui::text::TextWrapping::truncate_at_width(width - 50.0);
-            let g = ui.fonts_mut(|f| f.layout_job(job));
-            ui.painter().galley(rect.left_top() + vec2(16.0, y), g, color);
-        };
-        text(label, theme::bold(15.0), c, 12.0);
-        text(sub, theme::medium(12.5), m, 36.0);
-        r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
 
     /// Reminds people that a page edits the mode, not Windows right now.
@@ -294,9 +277,8 @@ impl App {
     /// Everything the mode does, in one place.
     fn saving(&mut self, ui: &mut Ui) {
         self.note(ui);
-        let usual = Profile::power_saving();
-        for d in CATALOG.iter().filter(|d| d.kind != Kind::Internal) {
-            if usual.settings.contains_key(&d.id) || self.config.saving().settings.contains_key(&d.id) {
+                for d in CATALOG.iter().filter(|d| d.kind != Kind::Internal) {
+            if on_slider(d.id) || self.config.saving().settings.contains_key(&d.id) {
                 card(ui, |ui| self.setting(ui, d));
             }
         }
@@ -314,11 +296,11 @@ impl App {
             help(ui, "The screen stays on while a film plays, because video players ask Windows for that. If the picture is too dark, turn the brightness up with your keyboard. Travel Mode will not turn it down again until you next switch Power Saving on.");
         });
         card(ui, |ui| {
-            let reset = row(ui, "Go back to the recommended settings", "Replaces everything on this page.", |ui| {
-                ui.add_enabled_ui(*self.config.saving() != usual, |ui| ui.button("Reset").clicked()).inner
+            let reset = row(ui, "Undo my changes", "Puts back what the slider position stands for. Other settings stay.", |ui| {
+                ui.add_enabled_ui(self.config.current_level().is_none(), |ui| ui.button("Reset").clicked()).inner
             });
             if reset {
-                *self.config.saving_mut() = usual.clone();
+                self.config.set_level(self.config.level);
                 self.save_now();
             }
         });
@@ -629,7 +611,7 @@ impl App {
         card(ui, |ui| changed |= toggle_row(ui, "Restore my settings on exit", "Choosing Exit from the tray menu puts your own settings back first.", &mut c.restore_on_exit));
         card(ui, |ui| changed |= toggle_row(ui, "Notify when the mode changes", "Problems are always reported.", &mut c.notify_on_switch));
         card(ui, |ui| {
-            let o = vec![(LeftClick::Menu, "Shows the menu".into()), (LeftClick::Toggle, "Switches Power Saving on or off".into()), (LeftClick::Settings, "Opens this window".into())];
+            let o = vec![(LeftClick::Menu, "Shows the menu".into()), (LeftClick::Toggle, "Switches Power Saving on or off".into()), (LeftClick::Settings, "Opens the slider".into())];
             changed |= row(ui, "Clicking the tray icon", "Right-click always shows the menu.", |ui| choose(ui, "click", &mut c.left_click, &o));
         });
         card(ui, |ui| {

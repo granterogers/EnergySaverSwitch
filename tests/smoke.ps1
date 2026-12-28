@@ -86,6 +86,13 @@ Start-Sleep 6; $ui.Refresh()
 Check "settings window stays open" (-not $ui.HasExited)
 "Settings window: {0} MB while open" -f [int]($ui.WorkingSet64 / 1MB)
 Shot "settings"
+# Click the slider's middle stop while Power Saving is on
+$w = $ui.MainWindowHandle; $at = [IntPtr]((350 -shl 16) -bor 320)
+foreach ($m in @(0x200, 0), @(0x201, 1), @(0x202, 0)) { [void][Tm.Win]::PostMessageW($w, $m[0], [IntPtr]$m[1], $at); Start-Sleep -Milliseconds 300 }
+$config = Join-Path (Split-Path $state) "config.json"
+Check "slider saves the stop" (WaitFor { (Test-Path $config) -and (Get-Content $config -Raw | ConvertFrom-Json).level -eq 2 })
+Check "slider takes effect at once" (WaitFor { ((State).journal | Where-Object { $_.setting -eq "processor_epp" -and $_.scope -eq "battery" }).applied -eq 70 })
+Start-Sleep 1; Shot "slider"
 [void]$ui.CloseMainWindow()
 Check "settings window exits when closed" ($ui.WaitForExit(5000))
 Check "quit restores and exits" ((Invoke-App --quit) -eq 0 -and $tray.WaitForExit(5000) -and (Plan) -eq $before)
