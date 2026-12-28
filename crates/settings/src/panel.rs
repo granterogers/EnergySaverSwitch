@@ -10,7 +10,8 @@ use tm_core::command::Command;
 use tm_core::config::*;
 use tm_core::SettingId;
 
-pub const TITLE: &str = "Travel Mode";
+/// Differs from the tray's hidden window, which is called "Travel Mode".
+pub const TITLE: &str = "Travel Mode panel";
 pub const SIZE: [f32; 2] = [440.0, 560.0];
 
 /// What a profile changes, in everyday words, strongest effect first.

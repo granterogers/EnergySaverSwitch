@@ -10,7 +10,7 @@ fn find(title: &str) -> Option<HWND> {
 
 /// Shows a window of ours that is already open.
 pub fn bring_forward(title: &str) -> bool {
-    let Some(h) = find(title) else { return false };
+    let Some(h) = find(title).filter(|h| unsafe { IsWindowVisible(*h).as_bool() }) else { return false };
     unsafe {
         if IsIconic(h).as_bool() {
             let _ = ShowWindow(h, SW_RESTORE);

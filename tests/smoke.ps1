@@ -117,7 +117,7 @@ Check "settings window exits when closed" ($ui.WaitForExit(15000))
 # The panel behind a click on the tray icon: middle stop, then Confirm
 [void][Tm.Win]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x400); Start-Sleep 6
 $ui = Get-Process travelmode-settings -ErrorAction SilentlyContinue | Select-Object -First 1
-Check "a click on the tray icon opens the panel" ($ui.MainWindowTitle -eq "Travel Mode")
+Check "a click on the tray icon opens the panel" ($ui.MainWindowTitle -eq "Travel Mode panel")
 if ($ui) {
 "Windows on screen: $((Get-Process | Where-Object MainWindowTitle | ForEach-Object { "$($_.ProcessName) '$($_.MainWindowTitle)'" }) -join '; ')"
 Click $ui 220 196; Start-Sleep 1; Shot "panel"
