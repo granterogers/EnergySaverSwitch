@@ -1,0 +1,270 @@
+use tm_core::battery::*;
+use tm_core::catalog::*;
+use tm_core::config::*;
+use tm_core::rules::*;
+use tm_core::SettingId;
+
+fn discharging(mw: u32, remaining: u64) -> Reading {
+    let mut r = Reading::combine(&[RawBattery { capacity: remaining as u32, full: 90_991, rated: 96_000, rate: -(mw as i32), cycles: 12, relative: false }]);
+    r.on_external_power = Some(false);
+    r
+}
+fn fed(mw: u32) -> Estimator {
+    let mut e = Estimator::default();
+    for i in 0..10 {
+        e.push(i * 30, &discharging(mw, 60_000));
+    }
+    e
+}
+
+#[test]
+fn catalogue_is_complete_and_unique() {
+    let mut ids: Vec<_> = CATALOG.iter().map(|d| d.id).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), CATALOG.len());
+    assert!(CATALOG.iter().all(|d| d.help.len() > 30));
+    let pos = |id| CATALOG.iter().position(|d| d.id == id).unwrap();
+    let last_scheme = CATALOG.iter().rposition(|d| matches!(d.mechanism, Mechanism::Scheme(..))).unwrap();
+    assert!(pos(SettingId::PowerMode) > last_scheme);
+}
+
+#[test]
+fn default_profiles_are_valid_and_leave_radios_alone() {
+    for p in Config::default().profiles {
+        p.validate().unwrap();
+        for id in [SettingId::WifiRadio, SettingId::BluetoothRadio, SettingId::MobileRadio] {
+            assert!(!p.settings.contains_key(&id));
+        }
+    }
+}
+
+#[test]
+fn battery_values_and_health() {
+    let r = discharging(18_400, 69_153);
+    assert_eq!(r.percent, Some(76));
+    assert!((r.health_percent().unwrap() - 94.8).abs() < 0.1);
+    assert_eq!(r.discharge_mw(), Some(18_400));
+}
+
+#[test]
+fn unknown_and_relative_telemetry_is_never_invented() {
+    let unknown = RawBattery { relative: false, capacity: u32::MAX, full: u32::MAX, rated: 0, rate: i32::MIN, cycles: 0 };
+    let r = Reading::combine(&[unknown]);
+    assert_eq!((r.percent, r.rate_mw, r.remaining_mwh, r.rated_mwh), (None, None, None, None));
+    let relative = RawBattery { relative: true, capacity: 40, full: 100, rate: -20, ..unknown };
+    let r = Reading::combine(&[relative]);
+    assert_eq!((r.percent, r.rate_mw, r.remaining_mwh), (Some(40), None, None));
+    let absurd = RawBattery { relative: false, capacity: 10, full: 20, rate: -600_000, ..unknown };
+    assert_eq!(Reading::combine(&[absurd]).rate_mw, None);
+    let none = Reading::combine(&[]);
+    assert_eq!((none.batteries, none.percent, none.rate_mw), (0, None, None));
+}
+
+#[test]
+fn several_batteries_are_added_together() {
+    let a = RawBattery { capacity: 20_000, full: 40_000, rated: 40_000, rate: -5_000, ..Default::default() };
+    let b = RawBattery { capacity: 0, full: 40_000, rated: 40_000, rate: 0, ..Default::default() };
+    let r = Reading::combine(&[a, b]);
+    assert_eq!((r.percent, r.rate_mw, r.full_mwh), (Some(25), Some(-5_000), Some(80_000)));
+}
+
+#[test]
+fn runtime_matches_the_formula_after_settling() {
+    let e = fed(20_000);
+    let Runtime::Estimate { minutes, conservative } = e.runtime(&discharging(20_000, 60_000), 0) else { panic!() };
+    assert_eq!(minutes, 180);
+    assert!(conservative < minutes);
+    let Runtime::Estimate { minutes: reserved, .. } = e.runtime(&discharging(20_000, 60_000), 10) else { panic!() };
+    assert_eq!(reserved, 152);
+}
+
+#[test]
+fn one_spike_does_not_swing_the_estimate() {
+    let mut e = Estimator::default();
+    for i in 0..40 {
+        e.push(i * 30, &discharging(15_000, 60_000));
+    }
+    e.push(1200, &discharging(60_000, 60_000));
+    assert!(e.average_w().unwrap() < 19.0);
+}
+
+#[test]
+fn no_estimate_while_charging_settling_or_after_sleep() {
+    let mut e = fed(20_000);
+    let mut plugged = discharging(20_000, 60_000);
+    plugged.on_external_power = Some(true);
+    assert_eq!(e.runtime(&plugged, 5), Runtime::Unavailable);
+    e.push(20_000, &discharging(20_000, 50_000));
+    assert_eq!(e.runtime(&discharging(20_000, 50_000), 5), Runtime::Settling);
+    let mut e = fed(20_000);
+    e.push(300, &plugged);
+    assert_eq!(e.average_w(), None);
+}
+
+#[test]
+fn hovering_does_not_flood_the_estimator() {
+    let mut e = Estimator::default();
+    for _ in 0..100 {
+        e.push(1, &discharging(20_000, 60_000));
+    }
+    assert_eq!(e.average_w(), None);
+}
+
+#[test]
+fn tooltip_text() {
+    let e = fed(18_400);
+    let t = tooltip("Travel Mode — Balanced", &discharging(18_400, 69_153), &e, 5, false, None);
+    assert_eq!(t, "Travel Mode — Balanced\nBattery: 76%\nDischarging: 18.4 W\nEstimated remaining: 3h 30m");
+    let mut p = discharging(0, 90_991);
+    p.on_external_power = Some(true);
+    p.rate_mw = Some(0);
+    assert_eq!(tooltip("Travel Mode — Maximum Endurance", &p, &e, 5, true, None),
+        "Travel Mode — Maximum Endurance\nBattery: 100%\nExternal power connected\nPortable power mode active");
+    p.rate_mw = Some(-6_000);
+    assert!(tooltip("x", &p, &e, 5, true, None).contains("still draining: 6.0 W"));
+    assert!(tooltip(&"é".repeat(300), &p, &e, 5, true, None).encode_utf16().count() <= 127);
+    assert!(tooltip("x", &Reading::default(), &e, 5, false, None).contains("No battery"));
+}
+
+#[test]
+fn observed_usage_waits_for_enough_data() {
+    let mut u = Usage::default();
+    for _ in 0..30 {
+        u.add("normal", 30, 20_000);
+    }
+    assert_eq!(u.profiles["normal"].average_w(), None);
+    for _ in 0..40 {
+        u.add("normal", 30, 20_000);
+    }
+    assert!((u.profiles["normal"].average_w().unwrap() - 20.0).abs() < 1e-9);
+    u.add("normal", 90_000, 1);
+    assert!((u.profiles["normal"].average_w().unwrap() - 20.0).abs() < 1e-9);
+}
+
+fn rule(trigger: Trigger, profile: &str) -> Rule {
+    Rule { enabled: true, trigger, profile: profile.into() }
+}
+fn facts(now: u64, ac: bool, pct: u32) -> Facts {
+    Facts { now, on_external_power: Some(ac), percent: Some(pct), ..Default::default() }
+}
+
+#[test]
+fn rules_fire_on_change_and_return_afterwards() {
+    let rules = [rule(Trigger::OnBattery, BALANCED_ID)];
+    let mut a = Automation::default();
+    a.prime(&rules, &facts(0, true, 90));
+    assert_eq!(a.evaluate(&rules, &facts(100, false, 90), "normal", 60).as_deref(), Some(BALANCED_ID));
+    assert_eq!(a.evaluate(&rules, &facts(130, true, 90), BALANCED_ID, 60), None, "cooling down");
+    assert_eq!(a.evaluate(&rules, &facts(200, true, 90), BALANCED_ID, 60).as_deref(), Some("normal"));
+}
+
+#[test]
+fn manual_choice_beats_rules_until_circumstances_change() {
+    let rules = [rule(Trigger::OnBattery, BALANCED_ID)];
+    let mut a = Automation::default();
+    a.evaluate(&rules, &facts(100, false, 90), "normal", 60);
+    a.manual();
+    assert_eq!(a.evaluate(&rules, &facts(500, false, 80), "normal", 60), None);
+    assert_eq!(a.evaluate(&rules, &facts(600, true, 80), "normal", 60), None, "stay where the user put it");
+    assert_eq!(a.evaluate(&rules, &facts(700, false, 80), "normal", 60).as_deref(), Some(BALANCED_ID));
+}
+
+#[test]
+fn battery_threshold_does_not_oscillate() {
+    let rules = [rule(Trigger::BatteryBelow(20), ENDURANCE_ID)];
+    let mut a = Automation::default();
+    a.prime(&rules, &facts(0, false, 25));
+    let mut active = "normal".to_string();
+    let mut switches = 0;
+    for i in 0..60u64 {
+        let pct = if i % 2 == 0 { 19 } else { 21 };
+        if let Some(p) = a.evaluate(&rules, &facts(1000 + i * 100, false, pct), &active, 60) {
+            active = p;
+            switches += 1;
+        }
+    }
+    assert_eq!((switches, active.as_str()), (1, ENDURANCE_ID));
+}
+
+#[test]
+fn earlier_rules_win_and_disabled_rules_do_nothing() {
+    let mut rules = vec![rule(Trigger::BatteryBelow(20), ENDURANCE_ID), rule(Trigger::OnBattery, BALANCED_ID)];
+    let f = facts(100, false, 10);
+    assert_eq!(Automation::default().evaluate(&rules, &f, "normal", 60).as_deref(), Some(ENDURANCE_ID));
+    rules[0].enabled = false;
+    assert_eq!(Automation::default().evaluate(&rules, &f, "normal", 60).as_deref(), Some(BALANCED_ID));
+    rules[1].enabled = false;
+    assert_eq!(Automation::default().evaluate(&rules, &f, "normal", 60), None);
+}
+
+#[test]
+fn portable_power_outranks_the_charger_and_times_wrap() {
+    let mut f = facts(0, true, 50);
+    let charger = [rule(Trigger::OnExternalPower, "normal")];
+    f.portable = true;
+    assert_eq!(Automation::default().evaluate(&charger, &f, BALANCED_ID, 60), None);
+    let night = [rule(Trigger::Between(22 * 60, 6 * 60), BALANCED_ID)];
+    for (minute, hit) in [(23 * 60, true), (60, true), (12 * 60, false)] {
+        f.minute_of_day = minute;
+        assert_eq!(Automation::default().evaluate(&night, &f, "normal", 60).is_some(), hit);
+    }
+}
+
+#[test]
+fn config_round_trip_repair_and_version_guard() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    assert_eq!(Config::load(&path).unwrap(), Config::default());
+    let mut c = Config::default();
+    c.rules.push(rule(Trigger::BatteryBelow(30), ENDURANCE_ID));
+    c.save(&path).unwrap();
+    assert_eq!(Config::load(&path).unwrap(), c);
+    std::fs::write(&path, r#"{"sample_seconds":1,"default_travel":"ghost"}"#).unwrap();
+    let old = Config::load(&path).unwrap();
+    assert_eq!((old.version, old.profiles.len(), old.sample_seconds), (1, 2, 10));
+    std::fs::write(&path, r#"{"version":99}"#).unwrap();
+    assert!(Config::load(&path).is_err());
+}
+
+#[test]
+fn profile_create_duplicate_delete() {
+    let mut c = Config::default();
+    let id = c.add_profile(Profile::balanced()).unwrap();
+    assert_eq!(c.profile(&id).unwrap().name, "Balanced 2");
+    c.default_travel = id.clone();
+    assert!(c.delete_profile(&id));
+    assert_eq!(c.default_travel, BALANCED_ID);
+    assert!(!c.delete_profile(BALANCED_ID));
+}
+
+#[test]
+fn import_export_and_validation() {
+    let p = Profile::endurance();
+    let q = import_profile(&export_profile(&p)).unwrap();
+    assert_eq!(q.settings, p.settings);
+    assert!(import_profile("{}").is_err());
+    let mut bad = p.clone();
+    bad.settings.insert(SettingId::Brightness, Choice::Set(0));
+    assert!(import_profile(&export_profile(&bad)).is_err(), "a black screen is refused");
+    let mut bad = p.clone();
+    bad.settings.insert(SettingId::PowerMode, Choice::Set(9));
+    assert!(bad.validate().is_err());
+    let mut bad = p;
+    bad.efficient_apps.push("MsMpEng.exe".into());
+    assert!(bad.validate().is_err());
+}
+
+#[test]
+fn icons_differ_by_mode_and_render_at_all_sizes() {
+    use tm_core::icon::*;
+    for s in [16, 20, 24, 32, 48, 256] {
+        let all: Vec<_> = [Mark::Normal, Mark::Balanced, Mark::Endurance, Mark::Boost].map(|m| render(s, m, WHITE)).into();
+        assert!(all.iter().all(|i| i.len() == (s * s * 4) as usize));
+        for i in 0..4 {
+            for j in 0..i {
+                assert_ne!(all[i], all[j]);
+            }
+        }
+    }
+}

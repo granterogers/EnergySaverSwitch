@@ -1,0 +1,109 @@
+//! Simulated computer for tests and for previewing the interface elsewhere.
+use crate::backend::{Backend, BackendError, Key, Scope};
+use crate::catalog::{Mechanism, SettingId};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
+
+pub const SCHEME: &str = "381b4222-f694-41f0-9685-ff5bb260df2e";
+
+#[derive(Default)]
+pub struct Mock {
+    pub values: RefCell<BTreeMap<Key, u32>>,
+    pub fail_read: RefCell<HashMap<SettingId, BackendError>>,
+    pub fail_write: RefCell<HashMap<SettingId, BackendError>>,
+    /// Writes report success but do nothing, like a silent policy.
+    pub ignore_write: RefCell<Vec<SettingId>>,
+    pub energy_saver: Cell<bool>,
+    pub apps: RefCell<Vec<(String, String)>>,
+    /// Panic after this many writes, to simulate a crash.
+    pub crash_after: Cell<Option<u32>>,
+    pub writes: Cell<u32>,
+    pub commits: Cell<u32>,
+}
+
+impl Mock {
+    pub fn laptop() -> Mock {
+        let m = Mock::default();
+        let dc_ac: &[(SettingId, u32, u32)] = &[
+            (SettingId::PowerMode, 1, 2),
+            (SettingId::DisplayTimeout, 300, 900),
+            (SettingId::EnergySaverThreshold, 30, 0),
+            (SettingId::ProcessorEpp, 50, 33),
+            (SettingId::ProcessorEppClass1, 50, 33),
+            (SettingId::ProcessorMax, 100, 100),
+            (SettingId::ProcessorMaxClass1, 100, 100),
+            (SettingId::ProcessorMin, 5, 5),
+            (SettingId::ProcessorBoost, 3, 2),
+            (SettingId::PcieLinkPower, 2, 1),
+            (SettingId::UsbSelectiveSuspend, 1, 1),
+            (SettingId::WifiPowerSaving, 2, 0),
+            (SettingId::SleepTimeout, 600, 1800),
+            (SettingId::HibernateTimeout, 10800, 0),
+            (SettingId::LidAction, 1, 1),
+        ];
+        for (id, dc, ac) in dc_ac {
+            let target = Self::target(*id).to_string();
+            for (scope, v) in [(Scope::Battery, *dc), (Scope::External, *ac)] {
+                m.set(&Key { setting: *id, scope, target: target.clone() }, v);
+            }
+        }
+        for (id, v) in [(SettingId::Brightness, 80), (SettingId::RefreshRate, 60), (SettingId::WifiRadio, 1), (SettingId::BluetoothRadio, 1)] {
+            m.set(&Key { setting: id, scope: Scope::Device, target: Self::target(id).into() }, v);
+        }
+        m
+    }
+    fn target(id: SettingId) -> &'static str {
+        match id.def().mechanism {
+            Mechanism::Scheme(..) => SCHEME,
+            Mechanism::UserPowerMode => "user",
+            Mechanism::Radio => "radio",
+            _ => "internal",
+        }
+    }
+    pub fn key(id: SettingId, scope: Scope) -> Key {
+        Key { setting: id, scope, target: Self::target(id).into() }
+    }
+    pub fn set(&self, k: &Key, v: u32) {
+        self.values.borrow_mut().insert(k.clone(), v);
+    }
+    pub fn get(&self, id: SettingId, scope: Scope) -> u32 {
+        self.values.borrow()[&Self::key(id, scope)]
+    }
+}
+
+impl Backend for Mock {
+    fn targets(&self, id: SettingId) -> Result<Vec<String>, BackendError> {
+        let mut t: Vec<String> = self.values.borrow().keys().filter(|k| k.setting == id).map(|k| k.target.clone()).collect();
+        t.dedup();
+        if t.is_empty() { Err(BackendError::Unsupported) } else { Ok(t) }
+    }
+    fn read(&self, k: &Key) -> Result<u32, BackendError> {
+        if let Some(e) = self.fail_read.borrow().get(&k.setting) {
+            return Err(e.clone());
+        }
+        self.values.borrow().get(k).copied().ok_or(BackendError::Gone)
+    }
+    fn write(&self, k: &Key, v: u32) -> Result<(), BackendError> {
+        if self.crash_after.get() == Some(self.writes.get()) {
+            panic!("simulated crash");
+        }
+        if let Some(e) = self.fail_write.borrow().get(&k.setting) {
+            return Err(e.clone());
+        }
+        self.writes.set(self.writes.get() + 1);
+        if !self.ignore_write.borrow().contains(&k.setting) {
+            self.set(k, v);
+        }
+        Ok(())
+    }
+    fn commit(&self) -> Result<(), BackendError> {
+        self.commits.set(self.commits.get() + 1);
+        Ok(())
+    }
+    fn energy_saver_active(&self) -> bool {
+        self.energy_saver.get()
+    }
+    fn processes(&self, exe: &str) -> Vec<String> {
+        self.apps.borrow().iter().filter(|(n, _)| n.eq_ignore_ascii_case(exe)).map(|(_, t)| t.clone()).collect()
+    }
+}

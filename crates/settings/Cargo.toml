@@ -1,0 +1,4 @@
+[package]
+name = "tm-settings"
+version.workspace = true
+edition.workspace = true

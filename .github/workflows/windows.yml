@@ -1,0 +1,36 @@
+name: Windows
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Unit and live tests
+        env:
+          TM_LIVE_TESTS: "1" # disposable virtual machine
+        run: cargo test --workspace --locked -- --nocapture
+      - name: Build
+        run: cargo build --release --workspace --locked
+      - name: Smoke test
+        shell: pwsh
+        run: ./tests/smoke.ps1 -Bin target/release
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: travel-mode-${{ matrix.os }}
+          path: |
+            target/release/travelmode*.exe
+            target/smoke

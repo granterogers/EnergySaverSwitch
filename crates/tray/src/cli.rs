@@ -1,0 +1,159 @@
+//! Command line, including recovery that works without any window.
+use std::process::ExitCode;
+use tm_core::catalog::CATALOG;
+use tm_core::command::Command;
+use tm_core::config::{probe, Capability, Config, Paths};
+use tm_core::engine::{Engine, Intent, Outcome, Report};
+
+const HELP: &str = "Travel Mode
+
+  travelmode                 Start the tray icon
+  travelmode --restore       Put the original settings back
+  travelmode --apply <id>    Apply a profile: normal, balanced, endurance or custom-N
+  travelmode --status        Show what this computer supports. Changes nothing.
+  travelmode --uninstall     Restore, stop the tray icon and remove the sign-in entry
+
+--restore, --apply and --uninstall return 0 when everything succeeded and 2
+when some settings could not be changed.";
+
+pub fn describe(r: &Report) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for l in &r.0 {
+        let s = l.key.setting;
+        let text = match &l.outcome {
+            Outcome::Applied(v) => format!("set to {}", s.describe(*v)),
+            Outcome::AlreadySet(v) => format!("already {}", s.describe(*v)),
+            Outcome::Restored(v) => format!("restored to {}", s.describe(*v)),
+            Outcome::KeptYourChange(v) => format!("kept at {}, which you chose", s.describe(*v)),
+            Outcome::Skipped(e) => format!("skipped. {e}"),
+            Outcome::Failed(e) => format!("not changed. {e}"),
+            Outcome::Unresolved(e) => format!("NOT RESTORED. {e}"),
+        };
+        let scope = match l.key.scope {
+            tm_core::Scope::External => " (plugged in)",
+            tm_core::Scope::Battery => " (on battery)",
+            tm_core::Scope::Device => "",
+        };
+        lines.push(format!("{}{scope}: {text}", s.def().name));
+    }
+    lines.join("\n")
+}
+
+/// Works directly on the settings. The caller holds the single-instance lock.
+fn direct(id: &str) -> std::io::Result<Report> {
+    let paths = Paths::discover();
+    let config = Config::load(&paths.config()).unwrap_or_default();
+    let mut engine = Engine::open(paths.state())?;
+    let profile = match id {
+        "normal" => None,
+        id => Some(config.profile(id).ok_or_else(|| std::io::Error::other("There is no profile with that identifier."))?),
+    };
+    engine.state.boost = None;
+    engine.activate(&*tm_win::backend(), profile, Intent::Explicit)
+}
+
+fn finish(r: std::io::Result<Report>) -> ExitCode {
+    match r {
+        Ok(r) if r.0.is_empty() => {
+            println!("Nothing to change. Your original settings are in place.");
+            ExitCode::SUCCESS
+        }
+        Ok(r) => {
+            println!("{}", describe(&r));
+            ExitCode::from(if r.problems() == 0 { 0 } else { 2 })
+        }
+        Err(e) => {
+            eprintln!("Travel Mode could not finish: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Hand the request to the tray if it runs, otherwise do the work here.
+fn switch(id: &str, command: Command) -> ExitCode {
+    #[cfg(windows)]
+    let _lock = match crate::shell::lock() {
+        Some(l) => l,
+        None if tm_win::send_command(&command) => {
+            println!("The running tray icon is making the change.");
+            return ExitCode::SUCCESS;
+        }
+        None => {
+            eprintln!("Travel Mode is running but not responding. End travelmode.exe in Task Manager and try again.");
+            return ExitCode::from(2);
+        }
+    };
+    #[cfg(not(windows))]
+    let _ = command;
+    finish(direct(id))
+}
+
+fn uninstall() -> ExitCode {
+    #[cfg(windows)]
+    {
+        if crate::shell::lock().is_none() && tm_win::send_command(&Command::RestoreAndQuit) {
+            for _ in 0..200 {
+                if crate::shell::lock().is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+    }
+    if let Err(e) = tm_win::set_autostart(false) {
+        eprintln!("The sign-in entry could not be removed: {e}");
+    }
+    // Repeats harmlessly if the tray already restored everything.
+    switch("normal", Command::Restore)
+}
+
+fn status() -> ExitCode {
+    let b = tm_win::backend();
+    println!("Travel Mode {}", env!("CARGO_PKG_VERSION"));
+    if tm_win::is_simulated() {
+        println!("SIMULATED LAPTOP: this is not Windows.");
+    }
+    println!("Power plan: {}", tm_win::active_scheme().unwrap_or("unavailable".into()));
+    println!("Power mode in effect: {}\n", tm_win::effective_power_mode().unwrap_or("unavailable".into()));
+    for d in CATALOG.iter().filter(|d| d.id != tm_core::SettingId::ProcessEfficiency) {
+        let text = match probe(&*b, d.id) {
+            Capability::Available => {
+                let scopes: &[_] = if d.id.is_scoped() {
+                    &[(tm_core::Scope::Battery, "battery "), (tm_core::Scope::External, "plugged in ")]
+                } else {
+                    &[(tm_core::Scope::Device, "")]
+                };
+                let mut parts = Vec::new();
+                for t in b.targets(d.id).unwrap_or_default() {
+                    for (scope, label) in scopes {
+                        let key = tm_core::Key { setting: d.id, scope: *scope, target: t.clone() };
+                        let v = b.read(&key).map_or_else(|e| e.to_string(), |v| d.id.describe(v));
+                        parts.push(format!("{label}{v}"));
+                    }
+                }
+                parts.join(", ")
+            }
+            Capability::Unavailable(e) => format!("- {e}"),
+        };
+        println!("{:<42} {text}", d.name);
+    }
+    println!("\nRefresh rates: {:?}", tm_win::refresh_rates());
+    println!("Battery: {:#?}", tm_win::read_battery());
+    ExitCode::SUCCESS
+}
+
+pub fn run(args: &[String]) -> ExitCode {
+    #[cfg(windows)]
+    crate::shell::attach_console();
+    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    match a[..] {
+        ["--restore"] => switch("normal", Command::Restore),
+        ["--apply", id] => switch(id, Command::Activate(id.into())),
+        ["--status"] => status(),
+        ["--uninstall"] => uninstall(),
+        _ => {
+            println!("{HELP}");
+            ExitCode::from(u8::from(a != ["--help"]))
+        }
+    }
+}
