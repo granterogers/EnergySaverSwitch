@@ -1,0 +1,29 @@
+name: Trial script
+on: push
+permissions:
+  contents: read
+  actions: read
+jobs:
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: travel-mode-windows-latest
+          run-id: 52258886825
+          github-token: ${{ github.token }}
+          path: got
+      - shell: powershell
+        run: |
+          (Get-FileHash got\dist\TravelMode-0.1.0-portable.zip).Hash
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\Downloads" | Out-Null
+          Expand-Archive got\dist\TravelMode-0.1.0-portable.zip "$env:USERPROFILE\Downloads"
+          $PSVersionTable.PSVersion.ToString()
+          # Pasted into a prompt, not run as a file, so evaluate the text.
+          Invoke-Expression (Get-Content tests\trial.ps1 -Raw)
+          "=== clipboard"; Get-Clipboard
+          "=== tray running"
+          Start-Process "$env:USERPROFILE\Downloads\Travel Mode\travelmode.exe"; Start-Sleep 3
+          Invoke-Expression (Get-Content tests\trial.ps1 -Raw)
