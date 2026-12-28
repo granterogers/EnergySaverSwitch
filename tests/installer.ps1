@@ -10,6 +10,7 @@ function Plan { (powercfg /query SCHEME_CURRENT) -join "`n" }
 $before = Plan
 Check "installs" ((Start-Process $setup /S -Wait -PassThru).ExitCode -eq 0 -and (Test-Path "$dir\travelmode.exe"))
 $tray = Start-Process "$dir\travelmode.exe" -PassThru; Start-Sleep 3
+if (-not (Test-Path $run)) { New-Item $run -Force | Out-Null } # absent on a fresh account
 Set-ItemProperty $run TravelMode "`"$dir\travelmode.exe`""
 Start-Process "$dir\travelmode.exe" "--apply endurance" -Wait; Start-Sleep 3
 Check "travelling" ((Plan) -ne $before)
