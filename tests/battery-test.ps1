@@ -25,6 +25,7 @@
       Percent = & $get "Battery level: (\d+)%"; Full = & $get "Wh of ([\d.]+) Wh" }
   }
   $settings = { & $app --status | Where-Object { $_ -match '^\S.*\s{2,}\S' } }
+  $dimmed = { $_ -notmatch "^Brightness" } # Energy Saver dims the screen by itself
   $switch = { param($n) if ($n -eq "Normal") { & $app --restore | Out-Null } else { & $app --on | Out-Null } }
 
   $b = Read-Battery
@@ -47,7 +48,7 @@
       $n++
       & $switch $mode; Start-Sleep 6
       $set = @(& $settings)
-      $changed = @(Compare-Object $start $set).Count -gt 0
+      $changed = @(Compare-Object @($start | Where-Object $dimmed) @($set | Where-Object $dimmed)).Count -gt 0
       if ($changed -ne ($mode -eq "Saving")) { $stopped = "the $mode mode did not take effect in part $n"; break }
       $watts = @(); $clock = [Diagnostics.Stopwatch]::StartNew(); $tick = 0
       while ($clock.Elapsed.TotalSeconds -lt $settle + $measure) {
@@ -62,7 +63,6 @@
       }
       if ($stopped) { break }
       if ($watts.Count -lt 5) { $stopped = "the battery did not report its power use"; break }
-      $dimmed = { $_ -notmatch "^Brightness" } # Energy Saver dims the screen by itself
       if (@(Compare-Object @($set | Where-Object $dimmed) @(& $settings | Where-Object $dimmed)).Count) { $notes += "Part ${n}: something else changed a setting during the test." }
       if (Get-Process LogonUI -ErrorAction SilentlyContinue) { $notes += "Part ${n}: the laptop was locked." }
       $r = [pscustomobject]@{ Part = $n; Mode = $mode; Watts = ($watts | Measure-Object -Average).Average; Percent = $b.Percent }
