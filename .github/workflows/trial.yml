@@ -1,0 +1,18 @@
+name: Trial script
+on: push
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: |
+          $web = Invoke-RestMethod "https://raw.githubusercontent.com/granterogers/EnergySaverSwitch/e0aa9053babb664b004a471af386a4e05771f349/tests/battery-test.ps1"
+          [IO.File]::WriteAllText("$pwd\tests\battery-test.ps1", $web.Replace('"Normal", "Saving", "Saving", "Normal", "Normal", "Saving", "Saving", "Normal"', '"Normal", "Saving", "Saving", "Normal"').Replace('$settle = 120; $measure = 300', '$settle = 120; $measure = 300'))
+          New-Item -ItemType Directory -Force got\dist | Out-Null; Copy-Item download\* got\dist
+          $c = (Get-Content tests\battery-test.check.ps1 -Raw).Replace('Start-Process $setup /S -Wait', 'Start-Process $setup /S -Wait; Start-Process "$env:LOCALAPPDATA\Programs\Travel Mode\travelmode.exe"; Start-Sleep 3; & "$env:LOCALAPPDATA\Programs\Travel Mode\travelmode.exe" --on | Out-Host; Start-Sleep 3')
+          Set-Content tests\c.ps1 $c; ./tests/c.ps1 wmi
+          Get-Content "$env:LOCALAPPDATA\Programs\Travel Mode\battery-test.txt"
