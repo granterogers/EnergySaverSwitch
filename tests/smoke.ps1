@@ -86,6 +86,16 @@ Start-Sleep 6; $ui.Refresh()
 Check "settings window stays open" (-not $ui.HasExited)
 "Settings window: {0} MB while open" -f [int]($ui.WorkingSet64 / 1MB)
 Shot "settings"
+# Fresh ARM test machines show Windows' first-run privacy screen over
+# everything. A fully covered window draws nothing and so ignores clicks.
+if ($env:GITHUB_ACTIONS) {
+  $cover = Get-Process WWAHost, CloudExperienceHost*, UserOOBEBroker -ErrorAction SilentlyContinue
+  "First-run screen processes: $(@($cover).ForEach({ $_.ProcessName }) -join ', ')"
+  $cover | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep 3
+}
+"Windows on screen: $((Get-Process | Where-Object MainWindowTitle | ForEach-Object { "$($_.ProcessName) '$($_.MainWindowTitle)'" }) -join '; ')"
+Shot "uncovered"
 # Click the slider's middle stop while Power Saving is on
 $w = $ui.MainWindowHandle; $at = [IntPtr]((350 -shl 16) -bor 320)
 foreach ($m in @(0x200, 0), @(0x201, 1), @(0x202, 0)) { [void][Tm.Win]::PostMessageW($w, $m[0], [IntPtr]$m[1], $at); Start-Sleep -Milliseconds 300 }
