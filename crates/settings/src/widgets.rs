@@ -110,15 +110,9 @@ pub fn choose<T: PartialEq + Clone>(ui: &mut Ui, id: &str, value: &mut T, option
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
-    Overview,
     Profiles,
-    Processor,
     Graphics,
-    Display,
-    Connectivity,
     Apps,
-    Peripherals,
-    Sleep,
     Source,
     Monitoring,
     Automation,
@@ -146,57 +140,20 @@ pub fn icon(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
     let ring = |x: f32, y: f32, r: f32| {
         paint.circle_stroke(at(x, y), r * s, stroke);
     };
-    let arc = |x: f32, y: f32, r: f32, from: f32, to: f32| {
-        let v = (0..=16).map(|i| egui::lerp(from..=to, i as f32 / 16.0).to_radians()).map(|a| at(x + r * a.cos(), y + r * a.sin())).collect();
-        paint.line(v, stroke);
-    };
     match icon {
-        Icon::Overview => {
-            line(&[(3.5, 11.5), (12.0, 4.0), (20.5, 11.5)]);
-            line(&[(6.0, 9.8), (6.0, 20.0), (18.0, 20.0), (18.0, 9.8)]);
-        }
         Icon::Profiles => {
             boxed(4.0, 4.0, 20.0, 10.0, 2.0);
             boxed(4.0, 14.0, 20.0, 20.0, 2.0);
-        }
-        Icon::Processor => {
-            boxed(6.0, 6.0, 18.0, 18.0, 2.0);
-            boxed(10.0, 10.0, 14.0, 14.0, 1.0);
-            for v in [9.0, 15.0] {
-                line(&[(v, 3.0), (v, 6.0)]);
-                line(&[(v, 18.0), (v, 21.0)]);
-                line(&[(3.0, v), (6.0, v)]);
-                line(&[(18.0, v), (21.0, v)]);
-            }
         }
         Icon::Graphics => {
             boxed(3.0, 6.0, 21.0, 17.0, 2.0);
             ring(12.0, 11.5, 3.0);
             line(&[(6.0, 17.0), (6.0, 20.0)]);
         }
-        Icon::Display => {
-            boxed(3.0, 4.0, 21.0, 16.0, 2.0);
-            line(&[(12.0, 16.0), (12.0, 20.0)]);
-            line(&[(8.0, 20.0), (16.0, 20.0)]);
-        }
-        Icon::Connectivity => {
-            for r in [5.0, 9.5, 14.0] {
-                arc(12.0, 19.0, r, -135.0, -45.0);
-            }
-            paint.circle_filled(at(12.0, 19.0), 1.4 * s, color);
-        }
         Icon::Apps => {
             for (x, y) in [(4.0, 4.0), (13.5, 4.0), (4.0, 13.5), (13.5, 13.5)] {
                 boxed(x, y, x + 6.5, y + 6.5, 1.5);
             }
-        }
-        Icon::Peripherals => {
-            boxed(7.0, 3.0, 17.0, 21.0, 5.0);
-            line(&[(12.0, 7.0), (12.0, 10.0)]);
-        }
-        Icon::Sleep => {
-            arc(11.0, 13.0, 8.0, 0.0, 270.0);
-            line(&[(11.0, 5.0), (10.6, 9.5), (13.8, 13.2), (19.0, 13.0)]);
         }
         Icon::Source => {
             boxed(6.0, 10.0, 18.0, 17.0, 2.0);
@@ -282,4 +239,34 @@ pub fn stops(ui: &mut Ui, label: &str, value: usize, names: &[&str]) -> Option<u
     }
     r.on_hover_cursor(egui::CursorIcon::PointingHand);
     chosen.filter(|c| *c != value)
+}
+
+/// Equal-width tabs. Returns a newly chosen one.
+pub fn tabs(ui: &mut Ui, names: &[&str], current: usize) -> Option<usize> {
+    let p = palette(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    ui.painter().rect_filled(rect, 10.0, p.control);
+    let width = rect.width() / names.len() as f32;
+    let mut chosen = None;
+    for (i, n) in names.iter().enumerate() {
+        let r = Rect::from_min_size(rect.min + vec2(width * i as f32, 0.0), vec2(width, rect.height())).shrink(4.0);
+        let resp = ui.interact(r, ui.scope_id().with(("tab", i)), Sense::click());
+        let on = i == current;
+        resp.widget_info(|| WidgetInfo::selected(Role::Tab, true, on, *n));
+        if on {
+            ui.painter().rect_filled(r, 7.0, ORANGE);
+        } else if resp.hovered() {
+            ui.painter().rect_filled(r, 7.0, p.hover);
+        }
+        if resp.has_focus() {
+            ui.painter().rect_stroke(r, 7.0, Stroke::new(2.0, p.text), egui::StrokeKind::Middle);
+        }
+        let (font, color) = if on { (bold(14.0), Color32::WHITE) } else { (medium(14.0), p.text) };
+        ui.painter().text(r.center() + vec2(0.0, 1.0), egui::Align2::CENTER_CENTER, n, font, color);
+        if resp.clicked() && !on {
+            chosen = Some(i);
+        }
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    chosen
 }

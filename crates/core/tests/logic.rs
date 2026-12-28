@@ -31,12 +31,13 @@ fn catalogue_is_complete_and_unique() {
 }
 
 #[test]
-fn default_profiles_are_valid_and_leave_radios_alone() {
-    for p in Config::default().profiles {
-        p.validate().unwrap();
-        for id in [SettingId::WifiRadio, SettingId::BluetoothRadio, SettingId::MobileRadio] {
-            assert!(!p.settings.contains_key(&id));
+fn only_maximum_turns_radios_off_and_none_touch_the_lid() {
+    for l in 1..=MAX_LEVEL {
+        let p = level_settings(l);
+        for id in [SettingId::WifiRadio, SettingId::BluetoothRadio] {
+            assert_eq!(p.contains_key(&id), l == MAX_LEVEL, "{id:?} at {l}");
         }
+        assert!(!p.contains_key(&SettingId::MobileRadio) && !p.contains_key(&SettingId::LidAction));
     }
 }
 
@@ -223,7 +224,7 @@ fn config_round_trip_repair_and_version_guard() {
     assert_eq!(Config::load(&path).unwrap(), c);
     std::fs::write(&path, r#"{"sample_seconds":1,"default_travel":"ghost"}"#).unwrap();
     let old = Config::load(&path).unwrap();
-    assert_eq!((old.version, old.profiles.len(), old.sample_seconds), (2, 1, 10));
+    assert_eq!((old.version, old.profiles.len(), old.sample_seconds), (3, 1, 10));
     std::fs::write(&path, r#"{"version":99}"#).unwrap();
     assert!(Config::load(&path).is_err());
 }
@@ -278,17 +279,17 @@ fn slider_stops_are_valid_and_each_saves_at_least_as_much() {
         let Some(c) = c else { return -1 };
         let v = i64::from(c.amount());
         match id {
-            SettingId::PowerMode | SettingId::ProcessorBoost | SettingId::Brightness => 1000 - v,
+            SettingId::PowerMode | SettingId::ProcessorBoost | SettingId::Brightness | SettingId::WifiRadio | SettingId::BluetoothRadio => 1000 - v,
             SettingId::DisplayTimeout => 100_000 - v,
             _ => v,
         }
     }
     let mut c = Config::default();
-    assert!(!c.is_edited());
+    assert!(!c.is_edited(MAX_LEVEL));
     for l in 1..=MAX_LEVEL {
         c.set_level(l);
         c.saving().validate().unwrap();
-        assert!(!c.is_edited());
+        assert!(!c.is_edited(l));
         for id in level_settings(MAX_LEVEL).keys().filter(|_| l > 1) {
             let (a, b) = (level_settings(l - 1), level_settings(l));
             assert!(saving(*id, b.get(id)) >= saving(*id, a.get(id)), "{id:?} at {l}");
@@ -297,23 +298,56 @@ fn slider_stops_are_valid_and_each_saves_at_least_as_much() {
 }
 
 #[test]
-fn every_stop_remembers_its_own_changes() {
+fn every_stop_is_its_own_profile() {
+    use SettingId::*;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.json");
     let mut c = Config::default();
-    c.saving_mut().settings.insert(SettingId::BluetoothRadio, Choice::Set(0));
-    c.saving_mut().settings.insert(SettingId::Brightness, Choice::AtMost(40));
-    let mine = c.saving().settings.clone();
-    c.set_level(2);
-    assert_eq!((c.saving().settings.clone(), c.is_edited()), (level_settings(2), false));
+    assert_eq!(c.saving().settings[&WifiRadio], Choice::Set(0));
+    // Maximum with Bluetooth, edited while it is the current stop.
+    c.choose(MAX_LEVEL, BluetoothRadio, None);
+    let mine = c.level_profile(MAX_LEVEL);
+    assert_eq!(c.saving().settings, mine);
+    // Light without Wi-Fi, edited while it is not.
+    c.choose(1, WifiRadio, Some(Choice::Set(0)));
+    assert_eq!(c.saving().settings, mine, "editing one profile leaves the others alone");
     c.save(&path).unwrap();
     let mut c = Config::load(&path).unwrap();
-    c.set_level(MAX_LEVEL);
-    assert_eq!((c.saving().settings.clone(), c.is_edited()), (mine, true));
-    c.reset_level();
     c.set_level(1);
+    assert_eq!(c.saving().settings[&WifiRadio], Choice::Set(0));
+    c.set_level(2);
+    assert_eq!(c.saving().settings, level_settings(2));
     c.set_level(MAX_LEVEL);
-    assert!(!c.is_edited(), "a reset is not undone by moving the slider");
+    assert_eq!((c.saving().settings.clone(), c.is_edited(MAX_LEVEL)), (mine, true));
+    c.reset_level(MAX_LEVEL);
+    c.reset_level(1);
+    for l in 1..=MAX_LEVEL {
+        c.set_level(l);
+        assert!(!c.is_edited(l));
+    }
+    assert!(c.edited_levels.is_empty());
+}
+
+#[test]
+fn upgrading_from_the_first_slider_turns_radios_off_at_maximum() {
+    use SettingId::*;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let mut c = Config::default();
+    c.choose(MAX_LEVEL, WifiRadio, None);
+    c.choose(MAX_LEVEL, BluetoothRadio, None);
+    c.choose(MAX_LEVEL, Brightness, Some(Choice::AtMost(40)));
+    for level in [MAX_LEVEL, 2] {
+        c.set_level(level);
+        let mut raw = serde_json::to_value(&c).unwrap();
+        raw["version"] = 2.into();
+        raw["left_click"] = "toggle".into();
+        std::fs::write(&path, raw.to_string()).unwrap();
+        let new = Config::load(&path).unwrap();
+        let p = new.level_profile(MAX_LEVEL);
+        assert_eq!((p[&WifiRadio], p[&BluetoothRadio], p[&Brightness]), (Choice::Set(0), Choice::Set(0), Choice::AtMost(40)));
+        assert_eq!((new.level, new.left_click), (level, LeftClick::Settings));
+    }
 }
 
 #[test]
@@ -327,5 +361,14 @@ fn upgrading_moves_untouched_settings_to_maximum() {
     raw.as_object_mut().unwrap().remove("level");
     std::fs::write(&path, raw.to_string()).unwrap();
     let c = Config::load(&path).unwrap();
-    assert_eq!((c.level, c.is_edited()), (MAX_LEVEL, false));
+    assert_eq!((c.level, c.is_edited(MAX_LEVEL)), (MAX_LEVEL, false));
+}
+
+#[test]
+fn a_file_without_profiles_matches_its_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    std::fs::write(&path, r#"{"version":3,"level":2}"#).unwrap();
+    let c = Config::load(&path).unwrap();
+    assert_eq!((c.level, c.saving().settings.clone()), (2, level_settings(2)));
 }

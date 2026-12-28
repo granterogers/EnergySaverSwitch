@@ -58,6 +58,7 @@ Add-Type -Namespace Tm -Name Win -MemberDefinition @"
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
 "@
 function Shot($file) {
   $b = [Windows.Forms.SystemInformation]::VirtualScreen
@@ -81,29 +82,43 @@ foreach ($key in 0x28, 0x28, 0x28, 0x0D) {
 Check "tray menu switches Power Saving on" (WaitFor { (State).active -eq "endurance" })
 Start-Sleep 2; Shot "notification"
 
-$ui = Start-Process "$bin\travelmode-settings.exe" -PassThru
-Start-Sleep 6; $ui.Refresh()
-Check "settings window stays open" (-not $ui.HasExited)
-"Settings window: {0} MB while open" -f [int]($ui.WorkingSet64 / 1MB)
-Shot "settings"
 # Fresh ARM test machines show Windows' first-run privacy screen over
 # everything. A fully covered window draws nothing and so ignores clicks.
 if ($env:GITHUB_ACTIONS) {
   $cover = Get-Process WWAHost, CloudExperienceHost*, UserOOBEBroker -ErrorAction SilentlyContinue
   "First-run screen processes: $(@($cover).ForEach({ $_.ProcessName }) -join ', ')"
   $cover | Stop-Process -Force -ErrorAction SilentlyContinue
-  Start-Sleep 3
+  Start-Sleep 2
 }
-"Windows on screen: $((Get-Process | Where-Object MainWindowTitle | ForEach-Object { "$($_.ProcessName) '$($_.MainWindowTitle)'" }) -join '; ')"
-Shot "uncovered"
-# Click the slider's middle stop while Power Saving is on
-$w = $ui.MainWindowHandle; $at = [IntPtr]((350 -shl 16) -bor 320)
-foreach ($m in @(0x200, 0), @(0x201, 1), @(0x202, 0)) { [void][Tm.Win]::PostMessageW($w, $m[0], [IntPtr]$m[1], $at); Start-Sleep -Milliseconds 300 }
+function Click($ui, $x, $y) {
+  $scale = [Tm.Win]::GetDpiForWindow($ui.MainWindowHandle) / 96
+  $at = [IntPtr](([int]($y * $scale) -shl 16) -bor [int]($x * $scale))
+  foreach ($m in @(0x200, 0), @(0x201, 1), @(0x202, 0)) {
+    [void][Tm.Win]::PostMessageW($ui.MainWindowHandle, $m[0], [IntPtr]$m[1], $at); Start-Sleep -Milliseconds 300
+  }
+}
 $config = Join-Path (Split-Path $state) "config.json"
-Check "slider saves the stop" (WaitFor { (Test-Path $config) -and (Get-Content $config -Raw | ConvertFrom-Json).level -eq 2 })
-Check "slider takes effect at once" (WaitFor { ((State).journal | Where-Object { $_.setting -eq "processor_epp" -and $_.scope -eq "battery" }).applied -eq 70 })
-Start-Sleep 1; Shot "slider"
+function Level { if (Test-Path $config) { (Get-Content $config -Raw | ConvertFrom-Json).level } }
+function Epp { ((State).journal | Where-Object { $_.setting -eq "processor_epp" -and $_.scope -eq "battery" }).applied }
+
+$ui = Start-Process "$bin\travelmode-settings.exe" profiles -PassThru
+Start-Sleep 6; $ui.Refresh()
+Check "settings window stays open" (-not $ui.HasExited)
+"Settings window: {0} MB while open" -f [int]($ui.WorkingSet64 / 1MB)
+Shot "settings"
 [void]$ui.CloseMainWindow()
 Check "settings window exits when closed" ($ui.WaitForExit(5000))
+
+# The panel behind a click on the tray icon: middle stop, then Confirm
+[void][Tm.Win]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x400); Start-Sleep 6
+$ui = Get-Process travelmode-settings -ErrorAction SilentlyContinue | Select-Object -First 1
+Check "a click on the tray icon opens the panel" ($ui.MainWindowTitle -eq "Travel Mode")
+"Windows on screen: $((Get-Process | Where-Object MainWindowTitle | ForEach-Object { "$($_.ProcessName) '$($_.MainWindowTitle)'" }) -join '; ')"
+Click $ui 220 123; Start-Sleep 1; Shot "panel"
+Check "choosing alone changes nothing" ((Level) -ne 2 -and (Epp) -eq 100)
+Click $ui 320 475
+Check "confirm saves the profile" (WaitFor { (Level) -eq 2 })
+Check "confirm switches to it" (WaitFor { (Epp) -eq 70 })
+Check "panel closes after confirm" ($ui.WaitForExit(5000))
 Check "quit restores and exits" ((Invoke-App --quit) -eq 0 -and $tray.WaitForExit(5000) -and (Plan) -eq $before)
 if ($failed) { throw "Failed: $($failed -join ', ')" }

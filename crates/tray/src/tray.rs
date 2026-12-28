@@ -429,7 +429,7 @@ fn finished(done: Done) {
                         (_, NORMAL_ID) => "Original settings restored.",
                         (Job::Activate(_, true), _) => "Switched automatically by one of your rules.",
                         _ if a.config.left_click == LeftClick::Toggle => "Click the icon again for your own settings.",
-                        _ => "Choose Normal to get your own settings back.",
+                        _ => "Slide to Off to get your own settings back.",
                     };
                     a.notify(&title, text, false);
                 }
@@ -557,7 +557,7 @@ unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
 
     match id {
         ID_NORMAL => with(|a| a.choose(NORMAL_ID.into())),
-        ID_SETTINGS => Some(open_settings("overview")),
+        ID_SETTINGS => Some(open_settings("profiles")),
         ID_DIAGNOSTICS => Some(open_settings("diagnostics")),
         ID_EXIT => Some(request_exit()),
         ID_RESTORE => with(|a| {
@@ -597,7 +597,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     LeftClick::Toggle => {
                         with(App::toggle);
                     }
-                    LeftClick::Settings => open_settings("overview"),
+                    LeftClick::Settings => open_settings("panel"),
                 },
                 _ => {}
             }
@@ -745,7 +745,7 @@ fn open_engine(paths: &Paths) -> std::io::Result<Engine> {
 
 pub fn run() -> ExitCode {
     let Some(_lock) = lock() else {
-        open_settings("overview"); // already running
+        open_settings("panel"); // already running
         return ExitCode::SUCCESS;
     };
     run_efficiently();

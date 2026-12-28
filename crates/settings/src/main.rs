@@ -2,6 +2,7 @@
 //! Settings window. It edits the configuration and asks the tray to act; it
 //! never changes power settings itself and exits fully when closed.
 mod pages;
+mod panel;
 mod theme;
 mod widgets;
 
@@ -12,27 +13,20 @@ use std::time::{Duration, Instant};
 use tm_core::battery::{Reading, Usage};
 use tm_core::catalog::CATALOG;
 use tm_core::command::Command;
-use tm_core::config::{probe, Capability, Config, Paths, Theme};
+use tm_core::config::{probe, Capability, Config, Paths, Theme, MAX_LEVEL};
 use tm_core::engine::State;
 use tm_core::{store, SettingId};
 use tm_win::GpuReport;
 use widgets::Icon;
 
-const SIMPLE: [f32; 2] = [640.0, 860.0];
-const FULL: [f32; 2] = [1080.0, 740.0];
+const TITLE: &str = "Travel Mode settings";
 
 pub const PAGES: &[(Icon, &str, &str)] = &[
-    (Icon::Overview, "Back to the slider", "overview"),
-    (Icon::Profiles, "What gets changed", "saving"),
-    (Icon::Processor, "Processor", "processor"),
+    (Icon::Profiles, "Profiles", "profiles"),
     (Icon::Graphics, "Graphics", "graphics"),
-    (Icon::Display, "Display", "display"),
-    (Icon::Connectivity, "Connectivity", "connectivity"),
     (Icon::Apps, "Background apps", "apps"),
-    (Icon::Peripherals, "Peripherals", "peripherals"),
-    (Icon::Sleep, "Sleep and standby", "sleep"),
     (Icon::Source, "Power source", "source"),
-    (Icon::Monitoring, "Monitoring", "monitoring"),
+    (Icon::Monitoring, "Battery use", "monitoring"),
     (Icon::Automation, "Automation", "automation"),
     (Icon::General, "General", "general"),
     (Icon::Advanced, "Advanced", "advanced"),
@@ -72,8 +66,16 @@ pub struct App {
     /// Set when the file could not be read. Nothing is saved until resolved.
     pub config_error: Option<String>,
     pub page: Icon,
-    /// Shows every page. Otherwise only the slider.
-    pub advanced: bool,
+    /// The pop-up panel rather than the full window.
+    pub is_panel: bool,
+    /// Stop chosen in the panel but not confirmed.
+    pub pick: Option<u8>,
+    pub was_focused: bool,
+    placed: bool,
+    /// Profile being edited, which need not be the one in use.
+    pub editing: u8,
+    /// Shows the less common settings.
+    pub more: bool,
     pub live: Live,
     pub loaded: bool,
     pub capabilities: HashMap<SettingId, Capability>,
@@ -129,13 +131,14 @@ fn worker(paths: Paths, ctx: egui::Context, asks: Receiver<Ask>, tx: Sender<Fact
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext, page: Icon) -> App {
+    fn new(cc: &eframe::CreationContext, page: Icon, is_panel: bool, editing: Option<u8>) -> App {
         theme::install(&cc.egui_ctx);
         let paths = Paths::discover();
         let (config, config_error) = match Config::load(&paths.config()) {
             Ok(c) => (c, None),
             Err(e) => (Config::default(), Some(e.to_string())),
         };
+        let editing = editing.unwrap_or(config.level).clamp(1, MAX_LEVEL);
         let (ask, asks) = channel();
         let (tx, facts) = channel();
         let (p, ctx) = (paths.clone(), cc.egui_ctx.clone());
@@ -145,7 +148,12 @@ impl App {
             config,
             config_error,
             page,
-            advanced: page != Icon::Overview,
+            is_panel,
+            pick: None,
+            was_focused: false,
+            placed: false,
+            editing,
+            more: false,
             live: Live::default(),
             loaded: false,
             capabilities: HashMap::new(),
@@ -163,12 +171,6 @@ impl App {
         };
         app.apply_theme(&cc.egui_ctx);
         app
-    }
-
-    pub fn show_advanced(&mut self, ctx: &egui::Context, on: bool) {
-        self.advanced = on;
-        self.page = if on { Icon::Profiles } else { Icon::Overview };
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(if on { FULL } else { SIMPLE }.into()));
     }
 
     pub fn apply_theme(&self, ctx: &egui::Context) {
@@ -239,11 +241,7 @@ impl App {
                 r.widget_info(|| WidgetInfo::selected(Role::Tab, true, selected, *label));
                 if r.clicked() {
                     self.notice = None;
-                    if *ic == Icon::Overview {
-                        self.show_advanced(ui.ctx(), false);
-                    } else {
-                        self.page = *ic;
-                    }
+                    self.page = *ic;
                 }
                 let fill = if selected { p.control } else if r.hovered() || r.has_focus() { p.hover.gamma_multiply(0.5) } else { Color32::TRANSPARENT };
                 ui.painter().rect_filled(rect, 7.0, fill);
@@ -265,19 +263,34 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.receive();
         let p = theme::palette(ui);
-        if self.advanced {
-            egui::Panel::left("nav")
+        if self.is_panel {
+            if !self.placed {
+                self.placed = true;
+                App::place_panel(ui.ctx());
+            }
+            egui::CentralPanel::default().frame(Frame::new().fill(p.page).inner_margin(Margin::same(24))).show(ui, |ui| self.panel(ui));
+            return;
+        }
+        // The panel saves the chosen stop to the same file.
+        let focused = ui.input(|i| i.focused);
+        if focused && !self.was_focused && !self.dirty && self.config_error.is_none() {
+            if let Ok(c) = Config::load(&self.paths.config()) {
+                self.config = c;
+            }
+            let _ = self.ask.send(Ask::Refresh);
+        }
+        self.was_focused = focused;
+        egui::Panel::left("nav")
             .resizable(false)
             .show_separator_line(false)
             .exact_size(246.0)
             .frame(Frame::new().fill(p.side).inner_margin(Margin::symmetric(10, 0)))
             .show(ui, |ui| self.sidebar(ui));
-        }
         egui::CentralPanel::default().frame(Frame::new().fill(p.page)).show(ui, |ui| {
             ScrollArea::vertical().id_salt(PAGES.iter().position(|x| x.0 == self.page)).auto_shrink(false).show(ui, |ui| {
                 Frame::new().inner_margin(Margin { left: 32, right: 32, top: 26, bottom: 32 }).show(ui, |ui| {
                     ui.set_max_width(ui.available_width().min(820.0));
-                    let label = if self.page == Icon::Overview { "Travel Mode" } else { PAGES.iter().find(|x| x.0 == self.page).map_or("", |x| x.1) };
+                    let label = PAGES.iter().find(|x| x.0 == self.page).map_or("", |x| x.1);
                     ui.label(RichText::new(label).heading().color(p.text));
                     ui.add_space(8.0);
                     self.banners(ui);
@@ -290,7 +303,7 @@ impl eframe::App for App {
             self.save_now();
         }
         // Live figures refresh only while someone is looking at them.
-        let wants_live = matches!(self.page, Icon::Overview | Icon::Monitoring | Icon::Source | Icon::Diagnostics);
+        let wants_live = matches!(self.page, Icon::Monitoring | Icon::Source | Icon::Diagnostics);
         if wants_live && ui.input(|i| i.focused) {
             if self.last_ask.elapsed() >= Duration::from_secs(5) {
                 self.last_ask = Instant::now();
@@ -318,19 +331,32 @@ impl App {
 }
 
 fn main() -> eframe::Result {
-    let arg = std::env::args().nth(1).unwrap_or_default();
-    let page = PAGES.iter().find(|p| p.2 == arg).map_or(Icon::Overview, |p| p.0);
+    let mut args = std::env::args().skip(1);
+    let arg = args.next().unwrap_or_default();
+    let editing = args.next().and_then(|l| l.parse().ok());
+    let is_panel = arg == "panel";
+    let title = if is_panel { panel::TITLE } else { TITLE };
+    if tm_win::bring_forward(title) {
+        return Ok(());
+    }
+    let page = PAGES.iter().find(|p| p.2 == arg).map_or(Icon::Profiles, |p| p.0);
     let icon = egui::IconData { rgba: tm_core::icon::render(64, tm_core::icon::Mark::Saving, tm_core::icon::DARK), width: 64, height: 64 };
+    let mut window = egui::ViewportBuilder::default().with_icon(icon);
+    window = if is_panel {
+        window.with_inner_size(panel::SIZE).with_resizable(false).with_decorations(false).with_taskbar(false).with_always_on_top()
+    } else {
+        window.with_inner_size([1040.0, 760.0]).with_min_inner_size([820.0, 520.0])
+    };
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size(if page == Icon::Overview { SIMPLE } else { FULL }).with_min_inner_size([560.0, 480.0]).with_icon(icon),
-        centered: true,
+        viewport: window,
+        centered: !is_panel,
         #[cfg(windows)]
         renderer: eframe::Renderer::Wgpu,
         #[cfg(windows)]
         wgpu_options: integrated_graphics(),
         ..Default::default()
     };
-    eframe::run_native("Travel Mode", options, Box::new(move |cc| Ok(Box::new(App::new(cc, page)))))
+    eframe::run_native(title, options, Box::new(move |cc| Ok(Box::new(App::new(cc, page, is_panel, editing)))))
 }
 
 #[cfg(windows)]

@@ -34,10 +34,12 @@ mod scheme;
 #[cfg(windows)]
 mod telemetry;
 #[cfg(windows)]
+mod window;
+#[cfg(windows)]
 mod wmi;
 
 #[cfg(windows)]
-pub use os::*;
+pub use {os::*, window::*};
 
 #[cfg(not(windows))]
 mod preview;
@@ -61,4 +63,7 @@ fn _facade_is_complete() {
     let _: fn() -> bool = tray_running;
     let _: fn() -> Option<u32> = average_mw;
     let _: fn() = start_tray;
+    let _: fn(&str) -> bool = bring_forward;
+    let _: fn() -> Option<[i32; 4]> = work_area;
+    let _: fn(&str) = round_corners;
 }

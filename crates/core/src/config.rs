@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub const CONFIG_VERSION: u32 = 2;
+pub const CONFIG_VERSION: u32 = 3;
 pub const NORMAL_ID: &str = "normal";
 /// Stored in state files since 0.1, so it keeps its first name.
 pub const POWER_SAVING_ID: &str = "endurance";
@@ -65,6 +65,10 @@ fn yes() -> bool {
 pub const LEVELS: [&str; 4] = ["Light", "Medium", "Strong", "Maximum"];
 pub const MAX_LEVEL: u8 = LEVELS.len() as u8;
 
+pub fn level_name(level: u8) -> &'static str {
+    LEVELS[usize::from(level.clamp(1, MAX_LEVEL)) - 1]
+}
+
 /// What each stop changes. Every stop saves at least as much as the one before.
 /// The refresh rate is left out because changing it blanks the screen and asks
 /// for confirmation.
@@ -100,6 +104,8 @@ pub fn level_settings(level: u8) -> BTreeMap<SettingId, Choice> {
             (ProcessorBoost, Set(0)),
             (PcieLinkPower, Set(2)),
             (WifiPowerSaving, Set(3)),
+            (WifiRadio, Set(0)),
+            (BluetoothRadio, Set(0)),
         ]
         .into(),
     }
@@ -243,17 +249,28 @@ impl Config {
             ));
         }
         // Later schema changes migrate `raw` here, one version at a time.
+        let has_profiles = raw.get("profiles").is_some();
         let mut c: Config = serde_json::from_value(raw)?;
+        if !has_profiles {
+            c.profiles.clear(); // filled in for the stored stop below
+        }
         c.version = CONFIG_VERSION;
         c.repair();
         if version < 2 {
             // The slider arrived with version 2. Untouched settings move to the
-            // new recommendation; edited ones stay.
-            c.left_click = LeftClick::Settings;
+            // strongest profile; edited ones stay.
             c.level = 3;
-            if !c.is_edited() {
+            if !c.is_edited(3) {
                 c.set_level(MAX_LEVEL);
             }
+        } else if version == 2 && (c.level == MAX_LEVEL || c.edited_levels.contains_key(&MAX_LEVEL)) {
+            // Maximum now switches these off unless told otherwise.
+            for id in [SettingId::WifiRadio, SettingId::BluetoothRadio] {
+                c.choose(MAX_LEVEL, id, Some(Choice::Set(0)));
+            }
+        }
+        if version < 3 {
+            c.left_click = LeftClick::Settings;
         }
         Ok(c)
     }
@@ -268,14 +285,14 @@ impl Config {
         // with any edits made to it.
         self.profiles.retain(|p| p.id == POWER_SAVING_ID && p.validate().is_ok());
         self.profiles.truncate(1);
+        self.level = self.level.clamp(1, MAX_LEVEL);
         if self.profiles.is_empty() {
-            self.profiles.push(Profile::power_saving());
+            self.profiles.push(Profile { settings: level_settings(self.level), ..Profile::power_saving() });
         }
         self.profiles[0].name = Profile::power_saving().name;
         for r in self.rules.iter_mut().filter(|r| r.profile != NORMAL_ID) {
             r.profile = POWER_SAVING_ID.into();
         }
-        self.level = self.level.clamp(1, MAX_LEVEL);
         self.edited_levels.retain(|l, s| {
             (1..=MAX_LEVEL).contains(l) && Profile { settings: s.clone(), ..Profile::power_saving() }.validate().is_ok()
         });
@@ -297,32 +314,58 @@ impl Config {
         &mut self.profiles[i]
     }
 
-    /// Moves the slider. Each stop keeps the changes made to it.
+    /// Moves the slider. Each stop is a profile and keeps the changes made to it.
     pub fn set_level(&mut self, level: u8) {
-        let current = self.saving().settings.clone();
-        if self.is_edited() {
-            self.edited_levels.insert(self.level, current);
-        } else {
-            self.edited_levels.remove(&self.level);
+        let level = level.clamp(1, MAX_LEVEL);
+        let (old, current) = (self.level, self.saving().settings.clone());
+        let new = self.level_profile(level);
+        self.level = level;
+        self.saving_mut().settings = new;
+        if old != level {
+            self.set_level_profile(old, current);
         }
-        self.level = level.clamp(1, MAX_LEVEL);
-        let new = self.edited_levels.get(&self.level).cloned();
-        self.saving_mut().settings = new.unwrap_or_else(|| level_settings(self.level));
     }
 
-    /// Whether the current stop differs from what it does by default.
-    pub fn is_edited(&self) -> bool {
-        self.saving().settings != level_settings(self.level)
+    /// What a stop changes, whether or not it is the current one.
+    pub fn level_profile(&self, level: u8) -> BTreeMap<SettingId, Choice> {
+        if level == self.level {
+            return self.saving().settings.clone();
+        }
+        self.edited_levels.get(&level).cloned().unwrap_or_else(|| level_settings(level))
     }
 
-    /// Back to the default for the current stop.
-    pub fn reset_level(&mut self) {
-        self.edited_levels.remove(&self.level);
-        self.saving_mut().settings = level_settings(self.level);
+    fn set_level_profile(&mut self, level: u8, settings: BTreeMap<SettingId, Choice>) {
+        if level == self.level {
+            self.edited_levels.remove(&level);
+            self.saving_mut().settings = settings;
+        } else if settings == level_settings(level) {
+            self.edited_levels.remove(&level);
+        } else {
+            self.edited_levels.insert(level, settings);
+        }
+    }
+
+    /// Changes one setting of a stop. `None` leaves that setting alone.
+    pub fn choose(&mut self, level: u8, id: SettingId, choice: Option<Choice>) {
+        let mut s = self.level_profile(level);
+        match choice {
+            Some(c) => s.insert(id, c),
+            None => s.remove(&id),
+        };
+        self.set_level_profile(level, s);
+    }
+
+    /// Whether a stop differs from what it does by default.
+    pub fn is_edited(&self, level: u8) -> bool {
+        self.level_profile(level) != level_settings(level)
+    }
+
+    pub fn reset_level(&mut self, level: u8) {
+        self.set_level_profile(level, level_settings(level));
     }
 
     pub fn level_name(&self) -> &'static str {
-        LEVELS[usize::from(self.level.clamp(1, MAX_LEVEL)) - 1]
+        level_name(self.level)
     }
 
     pub fn display_name(&self, id: &str) -> String {

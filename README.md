@@ -1,18 +1,19 @@
 # Travel Mode
 
-A Windows 11 tray utility with one job: switch a laptop to Power Saving with one click, then put its own settings back.
+A Windows 11 tray utility with one job: save as much power as you choose, then put your own settings back.
 
-- **One slider,** from Off to Maximum. Everything behind it can be adjusted under Advanced settings.
+- **Left-click the tray icon** for a slider from Off to Maximum. It lists what each position changes, and nothing happens until you confirm.
+- **Right-click, Settings** to edit each profile: Light, Medium, Strong and Maximum. Maximum also turns Wi-Fi and Bluetooth off unless you change it.
 - **Films keep playing.** The screen stays on while a video player asks for it.
 - **Your settings come back.** Every original is saved before anything changes, and survives crashes and restarts. Changes you make yourself while travelling are kept.
 - **Works on a power bank.** Portable power mode keeps saving energy when Windows thinks it is on a wall charger.
 - **No administrator rights, no network, no telemetry.**
 
-Status: 0.3.0. Tried on one physical laptop, where version 0.1 changed and restored power mode, screen timeout and brightness cleanly. No energy saving has been measured yet. See [what has been verified](docs/decisions.md#what-has-been-verified) before relying on it.
+Status: 0.4.0. Tried on one physical laptop, where version 0.1 changed and restored power mode, screen timeout and brightness cleanly. No energy saving has been measured yet. See [what has been verified](docs/decisions.md#what-has-been-verified) before relying on it.
 
 ## Install
 
-Run `TravelMode-0.3.0-setup.exe`, or unzip the portable version anywhere. Both are produced by the Windows workflow. They are not code-signed, so Windows SmartScreen may warn, and a managed computer may block them until its administrators approve.
+Run `TravelMode-0.4.0-setup.exe`, or unzip the portable version anywhere. Both are produced by the Windows workflow. They are not code-signed, so Windows SmartScreen may warn, and a managed computer may block them until its administrators approve.
 
 ## Command line
 

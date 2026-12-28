@@ -52,3 +52,10 @@ pub fn average_mw() -> Option<u32> {
     Some(17_600)
 }
 pub fn start_tray() {}
+pub fn bring_forward(_: &str) -> bool {
+    false
+}
+pub fn work_area() -> Option<[i32; 4]> {
+    None
+}
+pub fn round_corners(_: &str) {}
