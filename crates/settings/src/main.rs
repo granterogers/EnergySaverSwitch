@@ -71,7 +71,11 @@ pub struct App {
     /// Stop chosen in the panel but not confirmed.
     pub pick: Option<u8>,
     pub was_focused: bool,
+    /// The panel has had the keyboard focus since it opened.
+    pub had_focus: bool,
     placed: bool,
+    /// Whether the title bar was last coloured for dark mode.
+    title_bar: Option<bool>,
     /// Profile being edited, which need not be the one in use.
     pub editing: u8,
     /// Shows the less common settings.
@@ -151,7 +155,9 @@ impl App {
             is_panel,
             pick: None,
             was_focused: false,
+            had_focus: false,
             placed: false,
+            title_bar: None,
             editing,
             more: false,
             live: Live::default(),
@@ -227,12 +233,20 @@ impl App {
 
     fn sidebar(&mut self, ui: &mut Ui) {
         let p = theme::palette(ui);
-        ui.add_space(22.0);
+        ui.add_space(20.0);
         ui.horizontal(|ui| {
-            ui.add_space(12.0);
-            ui.label(RichText::new("Travel Mode").font(theme::bold(18.0)).color(p.text));
+            ui.add_space(8.0);
+            let (rect, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+            widgets::gradient(ui.painter(), rect, 9.0, p.accent, p.accent2);
+            widgets::icon(ui, rect.shrink(7.0), Icon::Battery, Color32::WHITE);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(RichText::new("Travel Mode").font(theme::bold(15.0)).color(p.text));
+                let battery = self.live.reading.percent.map(|v| format!("{v}% battery, ")).unwrap_or_default();
+                ui.label(RichText::new(format!("{battery}{}", self.active_name().to_lowercase())).small().color(p.muted));
+            });
         });
-        ui.add_space(14.0);
+        ui.add_space(16.0);
         ui.spacing_mut().item_spacing.y = 2.0;
         ScrollArea::vertical().show(ui, |ui| {
             for (ic, label, _) in PAGES {
@@ -243,16 +257,20 @@ impl App {
                     self.notice = None;
                     self.page = *ic;
                 }
-                let fill = if selected { p.control } else if r.hovered() || r.has_focus() { p.hover.gamma_multiply(0.5) } else { Color32::TRANSPARENT };
+                let fill = if selected { if ui.visuals().dark_mode { p.tint } else { p.card } } else if r.hovered() || r.has_focus() { p.hover.gamma_multiply(0.5) } else { Color32::TRANSPARENT };
                 ui.painter().rect_filled(rect, 7.0, fill);
-                if r.has_focus() {
-                    ui.painter().rect_stroke(rect.shrink(1.0), 7.0, egui::Stroke::new(2.0, theme::ORANGE), egui::StrokeKind::Middle);
+                if selected {
+                    let mark = egui::Rect::from_center_size(rect.left_center() + vec2(2.0, 0.0), vec2(3.0, 18.0));
+                    ui.painter().rect_filled(mark, 1.5, p.accent_text);
                 }
-                let color = if selected { theme::ORANGE } else { p.text };
+                if r.has_focus() {
+                    ui.painter().rect_stroke(rect.shrink(1.0), 7.0, egui::Stroke::new(2.0, p.accent_text), egui::StrokeKind::Middle);
+                }
+                let color = if selected { p.accent_text } else { p.text };
                 let box_ = egui::Rect::from_center_size(rect.left_center() + vec2(22.0, 0.0), vec2(18.0, 18.0));
                 widgets::icon(ui, box_, *ic, color);
                 let font = if selected { theme::bold(13.5) } else { egui::FontId::proportional(13.5) };
-                ui.painter().text(rect.left_center() + vec2(42.0, 1.0), egui::Align2::LEFT_CENTER, label, font, p.text);
+                ui.painter().text(rect.left_center() + vec2(42.0, 0.0), egui::Align2::LEFT_CENTER, label, font, p.text);
                 r.on_hover_cursor(egui::CursorIcon::PointingHand);
             }
         });
@@ -270,6 +288,11 @@ impl eframe::App for App {
             }
             egui::CentralPanel::default().frame(Frame::new().fill(p.page).inner_margin(Margin::same(24))).show(ui, |ui| self.panel(ui));
             return;
+        }
+        let dark = ui.visuals().dark_mode;
+        if self.title_bar != Some(dark) {
+            self.title_bar = Some(dark);
+            tm_win::color_title_bar(TITLE, [p.side.r(), p.side.g(), p.side.b()], dark);
         }
         // The panel saves the chosen stop to the same file.
         let focused = ui.input(|i| i.focused);

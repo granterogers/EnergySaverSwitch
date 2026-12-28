@@ -8,8 +8,8 @@ pub enum Mark {
     Boost,
 }
 
-pub const ORANGE: [u8; 3] = [0xF9, 0x54, 0x11];
-pub const DARK: [u8; 3] = [0x33, 0x33, 0x45];
+pub const ACCENT: [u8; 3] = [0x2E, 0x86, 0xFF];
+pub const DARK: [u8; 3] = [0x14, 0x22, 0x3F];
 pub const WHITE: [u8; 3] = [0xFF, 0xFF, 0xFF];
 
 fn round_rect(x: f32, y: f32, cx: f32, cy: f32, hw: f32, hh: f32, r: f32) -> f32 {
@@ -41,7 +41,7 @@ pub fn render(size: u32, mark: Mark, line: [u8; 3]) -> Vec<u8> {
                 Mark::Boost => cover(bolt(x, y)),
             };
             let a = outline.max(fill);
-            let c = if fill >= outline { ORANGE } else { line };
+            let c = if fill >= outline { ACCENT } else { line };
             out.extend_from_slice(&[c[0], c[1], c[2], (a * 255.0).round() as u8]);
         }
     }

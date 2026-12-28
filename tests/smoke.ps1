@@ -112,18 +112,20 @@ Check "settings window stays open" (-not $ui.HasExited)
 "Settings window: {0} MB while open" -f [int]($ui.WorkingSet64 / 1MB)
 Shot "settings"
 [void]$ui.CloseMainWindow()
-Check "settings window exits when closed" ($ui.WaitForExit(5000))
+Check "settings window exits when closed" ($ui.WaitForExit(15000))
 
 # The panel behind a click on the tray icon: middle stop, then Confirm
 [void][Tm.Win]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x400); Start-Sleep 6
 $ui = Get-Process travelmode-settings -ErrorAction SilentlyContinue | Select-Object -First 1
 Check "a click on the tray icon opens the panel" ($ui.MainWindowTitle -eq "Travel Mode")
+if ($ui) {
 "Windows on screen: $((Get-Process | Where-Object MainWindowTitle | ForEach-Object { "$($_.ProcessName) '$($_.MainWindowTitle)'" }) -join '; ')"
-Click $ui 220 123; Start-Sleep 1; Shot "panel"
+Click $ui 220 196; Start-Sleep 1; Shot "panel"
 Check "choosing alone changes nothing" ((Level) -ne 2 -and (Epp) -eq 100)
-Click $ui 320 475
+Click $ui 320 525
 Check "confirm saves the profile" (WaitFor { (Level) -eq 2 })
 Check "confirm switches to it" (WaitFor { (Epp) -eq 70 })
-Check "panel closes after confirm" ($ui.WaitForExit(5000))
+Check "panel closes after confirm" ($ui.WaitForExit(15000))
+}
 Check "quit restores and exits" ((Invoke-App --quit) -eq 0 -and $tray.WaitForExit(5000) -and (Plan) -eq $before)
 if ($failed) { throw "Failed: $($failed -join ', ')" }

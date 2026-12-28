@@ -9,11 +9,11 @@ A Windows 11 tray utility with one job: save as much power as you choose, then p
 - **Works on a power bank.** Portable power mode keeps saving energy when Windows thinks it is on a wall charger.
 - **No administrator rights, no network, no telemetry.**
 
-Status: 0.4.0. Tried on one physical laptop, where version 0.1 changed and restored power mode, screen timeout and brightness cleanly. No energy saving has been measured yet. See [what has been verified](docs/decisions.md#what-has-been-verified) before relying on it.
+Status: 0.5.0. Tried on one physical laptop, where version 0.1 changed and restored power mode, screen timeout and brightness cleanly. No energy saving has been measured yet. See [what has been verified](docs/decisions.md#what-has-been-verified) before relying on it.
 
 ## Install
 
-Run `TravelMode-0.4.0-setup.exe`, or unzip the portable version anywhere. Both are produced by the Windows workflow. They are not code-signed, so Windows SmartScreen may warn, and a managed computer may block them until its administrators approve.
+Run `TravelMode-0.5.0-setup.exe`, or unzip the portable version anywhere. Both are produced by the Windows workflow. They are not code-signed, so Windows SmartScreen may warn, and a managed computer may block them until its administrators approve.
 
 ## Command line
 

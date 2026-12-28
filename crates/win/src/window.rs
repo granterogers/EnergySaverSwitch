@@ -1,7 +1,7 @@
 //! Small helpers for our own windows.
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 fn find(title: &str) -> Option<HWND> {
@@ -34,5 +34,15 @@ pub fn round_corners(title: &str) {
         unsafe {
             let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &v as *const _ as *const _, size_of_val(&v) as u32);
         }
+    }
+}
+
+/// Blends the title bar with the window below it.
+pub fn color_title_bar(title: &str, [r, g, b]: [u8; 3], dark: bool) {
+    let Some(h) = find(title) else { return };
+    let (color, dark) = (u32::from_le_bytes([r, g, b, 0]), i32::from(dark));
+    unsafe {
+        let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
+        let _ = DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR, &color as *const _ as *const _, 4);
     }
 }

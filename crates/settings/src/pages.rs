@@ -2,7 +2,7 @@
 use crate::theme::{self, palette};
 use crate::widgets::*;
 use crate::App;
-use eframe::egui::{self, vec2, Margin, RichText, Sense, Stroke, Ui, Role, WidgetInfo};
+use eframe::egui::{self, vec2, Color32, Margin, RichText, Sense, Stroke, Ui, Role, WidgetInfo};
 use tm_core::battery::{duration_label, Runtime};
 use tm_core::catalog::{is_protected_process, seconds_label, Category, Kind, SettingDef, CATALOG, GUIDED};
 use tm_core::command::Command;
@@ -42,7 +42,7 @@ impl App {
             Icon::Automation => self.automation(ui),
             Icon::General => self.general(ui),
             Icon::Advanced => self.advanced(ui),
-            Icon::Diagnostics => self.diagnostics(ui),
+            _ => self.diagnostics(ui),
         }
     }
 
@@ -109,7 +109,7 @@ impl App {
         let boosting = state.boost.is_some();
         card(ui, |ui| {
             ui.horizontal(|ui| {
-                self.gauge(ui, r.percent);
+                self.gauge(ui, r.percent, 124.0, false);
                 ui.add_space(18.0);
                 ui.vertical(|ui| {
                     ui.add_space(10.0);
@@ -149,22 +149,24 @@ impl App {
         }
     }
 
-    pub fn gauge(&self, ui: &mut Ui, percent: Option<u32>) {
-        let (rect, r) = ui.allocate_exact_size(vec2(124.0, 124.0), Sense::hover());
+    /// Battery ring. `on_blue` is for banners.
+    pub fn gauge(&self, ui: &mut Ui, percent: Option<u32>, size: f32, on_blue: bool) {
+        let (rect, r) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
         r.widget_info(|| WidgetInfo::labeled(Role::Label, true, percent.map_or("Battery level not reported".into(), |p| format!("Battery {p}%"))));
         let p = palette(ui);
-        let (c, radius) = (rect.center(), 52.0);
-        ui.painter().circle_stroke(c, radius, Stroke::new(9.0, p.control));
+        let (track, fill, text) = if on_blue { (Color32::from_white_alpha(50), Color32::WHITE, Color32::WHITE) } else { (p.control, p.accent, p.text) };
+        let (c, width) = (rect.center(), size * 0.075);
+        let radius = size / 2.0 - width;
+        ui.painter().circle_stroke(c, radius, Stroke::new(width, track));
         if let Some(v) = percent.filter(|v| *v > 0) {
-            let sweep = v as f32 / 100.0 * std::f32::consts::TAU;
+            let sweep = v.min(100) as f32 / 100.0 * std::f32::consts::TAU;
             let pts: Vec<_> = (0..=72).map(|i| i as f32 / 72.0 * sweep - std::f32::consts::FRAC_PI_2).map(|a| c + vec2(a.cos(), a.sin()) * radius).collect();
             for end in [pts[0], pts[72]] {
-                ui.painter().circle_filled(end, 4.5, theme::ORANGE);
+                ui.painter().circle_filled(end, width / 2.0, fill);
             }
-            ui.painter().line(pts, Stroke::new(9.0, theme::ORANGE));
+            ui.painter().line(pts, Stroke::new(width, fill));
         }
-        let text = percent.map_or("–".into(), |v| format!("{v}%"));
-        ui.painter().text(c + vec2(0.0, 1.0), egui::Align2::CENTER_CENTER, text, theme::bold(27.0), p.text);
+        ui.painter().text(c, egui::Align2::CENTER_CENTER, percent.map_or("–".into(), |v| format!("{v}%")), theme::bold(size * 0.23), text);
     }
 
     fn guided(&self, ui: &mut Ui, category: Category) {
@@ -192,7 +194,8 @@ impl App {
         let rates = self.rates.clone();
         // An unavailable setting can still be cleared, but not newly chosen.
         let usable = problem.is_none() || old.is_some();
-        let new = row_with(ui, d.name, d.help, problem.as_deref(), |ui| {
+        let (ic, text) = brief(d);
+        let new = setting_card(ui, ic, d.name, text, d.help, problem.as_deref(), |ui| {
             ui.add_enabled_ui(usable, |ui| edit(ui, d, old, &rates)).inner
         });
         if new != old {
@@ -202,15 +205,37 @@ impl App {
     }
 
     /// On or off for something people think of as a switch.
-    fn radio(&mut self, ui: &mut Ui, id: SettingId, label: &str, text: &str) {
+    fn radio(&mut self, ui: &mut Ui, ic: Icon, id: SettingId, label: &str, text: &str) {
         let problem = self.problem(id);
         let mut off = self.config.level_profile(self.editing).get(&id) == Some(&Choice::Set(0));
-        ui.add_enabled_ui(problem.is_none() || off, |ui| {
-            if switch_row(ui, label, problem.as_deref().unwrap_or(text), &mut off) {
-                self.config.choose(self.editing, id, off.then_some(Choice::Set(0)));
-                self.touch();
-            }
+        let changed = setting_card(ui, ic, label, text, "", problem.as_deref(), |ui| {
+            ui.add_enabled_ui(problem.is_none() || off, |ui| toggle(ui, &mut off, label).changed()).inner
         });
+        if changed {
+            self.config.choose(self.editing, id, off.then_some(Choice::Set(0)));
+            self.touch();
+        }
+    }
+
+    /// Name, purpose and strength of the profile being edited.
+    fn profile_banner(&mut self, ui: &mut Ui, level: u8) {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 116.0), Sense::hover());
+        banner(ui, rect, 14.0);
+        let in_use = self.live.state.active != NORMAL_ID && level == self.config.level;
+        let at = rect.left_top() + vec2(26.0, 0.0);
+        let soft = Color32::from_rgb(0xE4, 0xF0, 0xFF);
+        let paint = ui.painter();
+        paint.text(at + vec2(0.0, 36.0), egui::Align2::LEFT_CENTER, level_name(level), theme::bold(27.0), Color32::WHITE);
+        paint.text(at + vec2(0.0, 63.0), egui::Align2::LEFT_CENTER, level_purpose(level), egui::FontId::proportional(14.0), Color32::WHITE);
+        let note = if in_use { "In use now. Changes take effect straight away." } else { "Not in use. Changes apply the next time you choose it." };
+        paint.text(at + vec2(0.0, 87.0), egui::Align2::LEFT_CENTER, note, egui::FontId::proportional(12.5), soft);
+        // Rising bars, one per step.
+        for i in 0..MAX_LEVEL {
+            let h = 20.0 + 14.0 * f32::from(i);
+            let x = rect.right() - 118.0 + 24.0 * f32::from(i);
+            let bar = egui::Rect::from_min_max(egui::pos2(x, rect.bottom() - 26.0 - h), egui::pos2(x + 14.0, rect.bottom() - 26.0));
+            paint.rect_filled(bar, 4.0, if i < level { Color32::WHITE } else { Color32::from_white_alpha(60) });
+        }
     }
 
     /// One tab per slider stop, with everything that stop changes.
@@ -222,9 +247,8 @@ impl App {
             self.editing = l as u8 + 1;
         }
         let level = self.editing;
-        let in_use = self.live.state.active != NORMAL_ID && level == self.config.level;
-        help(ui, if in_use { "In use now, so changes take effect straight away." } else { "Not in use. Changes apply the next time you choose it." });
-        ui.add_space(6.0);
+        ui.add_space(2.0);
+        self.profile_banner(ui, level);
 
         let sections: [(&str, &[SettingId]); 4] = [
             ("Connections", &[WifiPowerSaving]),
@@ -232,19 +256,20 @@ impl App {
             ("Processor", &[ProcessorBoost, ProcessorMax, ProcessorEpp]),
             ("Windows power", &[PowerMode, EnergySaverThreshold, PcieLinkPower]),
         ];
+        ui.spacing_mut().item_spacing.y = 4.0;
         for (heading, ids) in sections {
-            card(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 12.0;
-                title(ui, heading);
-                if heading == "Connections" {
-                    self.radio(ui, WifiRadio, "Turn Wi-Fi off", "No internet. Download films first.");
-                    self.radio(ui, BluetoothRadio, "Turn Bluetooth off", "Disconnects wireless headphones, mice and keyboards.");
-                }
-                for id in ids {
-                    self.setting(ui, id.def());
-                }
-            });
+            ui.add_space(14.0);
+            title(ui, heading);
+            ui.add_space(4.0);
+            if heading == "Connections" {
+                self.radio(ui, Icon::Connectivity, WifiRadio, "Turn Wi-Fi off", "No internet. Download films first.");
+                self.radio(ui, Icon::Bluetooth, BluetoothRadio, "Turn Bluetooth off", "Disconnects wireless headphones and mice.");
+            }
+            for id in ids {
+                self.setting(ui, id.def());
+            }
         }
+        ui.add_space(12.0);
         let shown = |id: SettingId| matches!(id, WifiRadio | BluetoothRadio) || sections.iter().any(|s| s.1.contains(&id));
         let label = if self.more { "Hide the less common settings" } else { "Show the less common settings" };
         if ui.button(label).clicked() {
@@ -252,13 +277,9 @@ impl App {
         }
         ui.add_space(4.0);
         if self.more {
-            card(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 12.0;
-                title(ui, "Less common");
-                for d in CATALOG.iter().filter(|d| d.kind != Kind::Internal && !shown(d.id)) {
-                    self.setting(ui, d);
-                }
-            });
+            for d in CATALOG.iter().filter(|d| d.kind != Kind::Internal && !shown(d.id)) {
+                self.setting(ui, d);
+            }
             for c in [Category::Display, Category::Connectivity, Category::Peripherals, Category::Sleep, Category::Processor] {
                 self.guided(ui, c);
             }
@@ -666,7 +687,7 @@ impl App {
                             Status::Applied => ui.label("Applied"),
                             Status::Pending => ui.label("Not confirmed"),
                             Status::Released => ui.label("Changed by you, kept"),
-                            Status::Unresolved => ui.label(RichText::new("Not restored yet").color(palette(ui).accent_text)),
+                            Status::Unresolved => ui.label(RichText::new("Not restored yet").color(palette(ui).alert)),
                         };
                         ui.end_row();
                     }
@@ -725,6 +746,43 @@ impl App {
     }
 }
 
+/// Icon and one short line for a setting. The full text is in the tooltip.
+fn brief(d: &SettingDef) -> (Icon, &'static str) {
+    use SettingId::*;
+    match d.id {
+        WifiPowerSaving => (Icon::Connectivity, "Lets Wi-Fi rest between transfers. Calls may lag."),
+        Brightness => (Icon::Sun, "A limit never brightens a screen that is dimmer."),
+        DisplayTimeout => (Icon::Clock, "When you stop using it. Films keep it on."),
+        RefreshRate => (Icon::Display, "Slower is less smooth. You confirm the change."),
+        ProcessorBoost => (Icon::Processor, "Short bursts of extra speed."),
+        ProcessorMax => (Icon::Processor, "Caps the top speed. Heavy work takes longer."),
+        ProcessorEpp => (Icon::Processor, "Higher favours battery life over speed."),
+        PowerMode => (Icon::Battery, "The power mode from Windows Settings."),
+        EnergySaverThreshold => (Icon::Battery, "Battery level where Windows may switch it on."),
+        PcieLinkPower => (Icon::Graphics, "Lets storage and graphics connections rest."),
+        ProcessorEppClass1 | ProcessorMaxClass1 => (Icon::Processor, "The same, for the faster cores."),
+        ProcessorMin => (Icon::Processor, "The lowest speed allowed."),
+        ProcessorCooling => (Icon::Processor, "Slow down or speed the fan up first."),
+        CoreParkingMin => (Icon::Processor, "Share of cores kept awake."),
+        AdaptiveBrightness => (Icon::Sun, "Needs a light sensor."),
+        UsbSelectiveSuspend => (Icon::Source, "Lets idle USB devices rest."),
+        SleepTimeout => (Icon::Sleep, "Idle time before sleep."),
+        HibernateTimeout => (Icon::Sleep, "Idle time before switching off fully."),
+        LidAction => (Icon::Sleep, "What happens when you close the lid."),
+        MobileRadio => (Icon::Connectivity, "For laptops with a built-in SIM."),
+        WifiRadio | BluetoothRadio | ProcessEfficiency => (Icon::Connectivity, ""),
+    }
+}
+
+pub fn level_purpose(level: u8) -> &'static str {
+    match level {
+        1 => "Saves a little. Apps still feel quick.",
+        2 => "Everyday saving.",
+        3 => "For browsing and writing.",
+        _ => "Saves the most. Apps feel slow.",
+    }
+}
+
 fn scope_label(s: Scope) -> &'static str {
     match s {
         Scope::Battery => ", on battery",
@@ -738,6 +796,7 @@ fn edit(ui: &mut Ui, d: &SettingDef, old: Option<Choice>, rates: &[u32]) -> Opti
     let mut c = old;
     const LEAVE: &str = "Leave unchanged";
     let slider = |ui: &mut Ui, v: &mut u32, range: std::ops::RangeInclusive<u32>| {
+        ui.spacing_mut().interact_size.y = 22.0; // sets the size of the handle
         let r = ui.add(egui::Slider::new(v, range).suffix("%"));
         r.widget_info(|| WidgetInfo::labeled(Role::Slider, true, d.name));
     };

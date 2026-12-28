@@ -66,4 +66,5 @@ fn _facade_is_complete() {
     let _: fn(&str) -> bool = bring_forward;
     let _: fn() -> Option<[i32; 4]> = work_area;
     let _: fn(&str) = round_corners;
+    let _: fn(&str, [u8; 3], bool) = color_title_bar;
 }

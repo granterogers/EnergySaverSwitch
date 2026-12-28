@@ -59,3 +59,4 @@ pub fn work_area() -> Option<[i32; 4]> {
     None
 }
 pub fn round_corners(_: &str) {}
+pub fn color_title_bar(_: &str, _: [u8; 3], _: bool) {}

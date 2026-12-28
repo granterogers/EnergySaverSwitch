@@ -3,7 +3,7 @@
 use crate::theme::{self, palette};
 use crate::widgets::*;
 use crate::App;
-use eframe::egui::{self, vec2, Color32, CornerRadius, Frame, Margin, RichText, Ui, ViewportCommand};
+use eframe::egui::{self, vec2, Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui, ViewportCommand};
 use tm_core::battery::{duration_label, Runtime};
 use tm_core::catalog::seconds_label;
 use tm_core::command::Command;
@@ -11,7 +11,7 @@ use tm_core::config::*;
 use tm_core::SettingId;
 
 pub const TITLE: &str = "Travel Mode";
-pub const SIZE: [f32; 2] = [440.0, 510.0];
+pub const SIZE: [f32; 2] = [440.0, 560.0];
 
 /// What a profile changes, in everyday words, strongest effect first.
 fn summary(c: &Config, level: u8, has: impl Fn(SettingId) -> bool) -> Vec<String> {
@@ -45,7 +45,7 @@ fn chip(ui: &mut Ui, text: &str) {
     let text = ui.painter().layout_no_wrap(text.into(), theme::medium(12.5), p.text);
     let (rect, r) = ui.allocate_exact_size(text.size() + vec2(22.0, 10.0), egui::Sense::hover());
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text.text()));
-    ui.painter().rect_filled(rect, rect.height() / 2.0, p.control);
+    ui.painter().rect_filled(rect, rect.height() / 2.0, p.tint);
     ui.painter().galley(rect.min + vec2(11.0, 5.5), text, p.text);
 }
 
@@ -56,6 +56,7 @@ impl App {
         let scale = ctx.pixels_per_point();
         let at = |edge: i32, size: f32| edge as f32 / scale - size - 12.0;
         ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(at(right, SIZE[0]), at(bottom, SIZE[1]).max(0.0))));
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
         tm_win::round_corners(TITLE);
     }
 
@@ -66,26 +67,33 @@ impl App {
         let mut pick = self.pick.unwrap_or(current);
         let (escape, enter) = ui.input(|i| (i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::Enter)));
 
-        ui.horizontal(|ui| {
-            let r = &self.live.reading;
-            ui.label(RichText::new(r.percent.map_or("–".into(), |v| format!("{v}%"))).font(theme::bold(34.0)).color(p.text));
-            ui.add_space(4.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                ui.add_space(8.0);
-                let left = match (self.runtime(), r.on_external_power) {
-                    (Runtime::Estimate { minutes, .. }, _) => format!("About {} left", duration_label(minutes)),
-                    (_, Some(true)) => "Plugged in".into(),
-                    _ if !self.loaded => "Reading battery…".into(),
-                    _ => "On battery".into(),
-                };
-                name(ui, &left);
-                let watts = r.discharge_mw().map(|m| format!("Using {:.1} W. ", f64::from(m) / 1000.0)).unwrap_or_default();
-                let now = if self.live.state.boost.is_some() { "Performance boost on".into() } else { format!("Now: {}", self.active_name()) };
-                help(ui, &format!("{watts}{now}"));
+        // The headline runs to the edges of the panel.
+        let edge = ui.max_rect().expand(24.0);
+        let head = egui::Rect::from_min_size(edge.min, vec2(edge.width(), 148.0));
+        banner(ui, head, 0.0);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(head.shrink(24.0)), |ui| {
+            ui.horizontal(|ui| {
+                let r = self.live.reading.clone();
+                self.gauge(ui, r.percent, 100.0, true);
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add_space(12.0);
+                    let (big, small) = match (self.runtime(), r.on_external_power) {
+                        (Runtime::Estimate { minutes, .. }, _) => (duration_label(minutes), "left on battery"),
+                        (_, Some(true)) => ("Plugged in".into(), "Time left shows on battery"),
+                        _ if !self.loaded => ("Reading…".into(), ""),
+                        _ => ("On battery".into(), "Time left shows after two minutes"),
+                    };
+                    ui.label(RichText::new(big).font(theme::bold(25.0)).color(Color32::WHITE));
+                    ui.label(RichText::new(small).color(Color32::WHITE));
+                    let now = if self.live.state.boost.is_some() { "Boost on".into() } else { format!("Now: {}", self.active_name()) };
+                    let watts = r.discharge_mw().map(|m| format!("Using {:.1} W   ", f64::from(m) / 1000.0)).unwrap_or_default();
+                    ui.label(RichText::new(format!("{watts}{now}")).font(theme::medium(13.0)).color(Color32::from_rgb(0xE4, 0xF0, 0xFF)));
+                });
             });
         });
-        ui.add_space(14.0);
+        ui.add_space(38.0);
         let mut names = vec!["Off"];
         names.extend(LEVELS);
         if let Some(v) = stops(ui, "Power saving", pick as usize, &names) {
@@ -93,20 +101,15 @@ impl App {
             self.pick = Some(pick);
         }
         ui.add_space(6.0);
-        Frame::new().fill(p.card).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(18)).show(ui, |ui| {
+        Frame::new().fill(p.card).stroke(Stroke::new(1.0, p.border)).shadow(p.shadow).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(16)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.set_height(196.0);
+            ui.set_height(150.0);
             if pick == 0 {
                 title(ui, "Off");
                 help(ui, "Everything goes back to your own settings, including Wi-Fi, Bluetooth and brightness.");
             } else {
                 title(ui, level_name(pick));
-                help(ui, match pick {
-                    1 => "Saves a little. Apps still feel quick.",
-                    2 => "Everyday saving.",
-                    3 => "For browsing and writing.",
-                    _ => "Saves the most. Apps feel slow.",
-                });
+                help(ui, crate::pages::level_purpose(pick));
                 ui.add_space(8.0);
                 let list = summary(&self.config, pick, |id| !matches!(self.capabilities.get(&id), Some(Capability::Unavailable(_))));
                 ui.horizontal_wrapped(|ui| {
@@ -133,8 +136,7 @@ impl App {
                     ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                 }
                 ui.add_enabled_ui(changed && self.loaded, |ui| {
-                    let text = RichText::new("Confirm").font(theme::bold(15.0)).color(Color32::WHITE);
-                    confirm = ui.add_sized(half, egui::Button::new(text).fill(theme::ORANGE).corner_radius(CornerRadius::same(8))).clicked() || (enter && changed && self.loaded);
+                    confirm = primary_sized(ui, "Confirm", half).clicked() || (enter && changed && self.loaded);
                 });
             });
         });
@@ -142,9 +144,14 @@ impl App {
             self.confirm(pick, ui.ctx());
         }
         // Closes like other pop-ups once something else is clicked.
-        let focused = ui.input(|i| i.focused);
-        self.was_focused |= focused;
-        if escape || (self.was_focused && !focused && !tm_win::is_simulated()) {
+        // Only a real change of focus counts: a window that is still opening
+        // has none yet.
+        let (gained, lost) = ui.input(|i| {
+            let has = |v| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(f) if *f == v));
+            (has(true), has(false))
+        });
+        self.had_focus |= gained;
+        if escape || (self.had_focus && lost && !gained) {
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
         }
     }
