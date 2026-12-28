@@ -52,18 +52,37 @@ Check "apply without a tray" ((Invoke-App --apply balanced) -eq 0)
 Check "uninstall restores" ((Invoke-App --uninstall) -eq 0)
 Check "plan identical after uninstall" ((Plan) -eq $before)
 
-if (Test-Path "$bin\travelmode-settings.exe") {
-  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-  $ui = Start-Process "$bin\travelmode-settings.exe" -PassThru
-  Start-Sleep 6; $ui.Refresh()
-  Check "settings window stays open" (-not $ui.HasExited)
-  if (-not $ui.HasExited) {
-    "Settings window: $($ui.MainWindowTitle), $([int]($ui.WorkingSet64 / 1MB)) MB"
-    $b = [Windows.Forms.SystemInformation]::VirtualScreen
-    $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
-    [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
-    $bmp.Save("$out\settings.png")
-    Stop-Process $ui -Force
-  }
+# What people see: the tray menu and the settings window
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace Tm -Name Win -MemberDefinition @"
+[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+"@
+function Shot($file) {
+  $b = [Windows.Forms.SystemInformation]::VirtualScreen
+  $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
+  [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
+  $bmp.Save("$out\$file.png")
 }
+(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
+
+$tray = Start-Process $exe -PassThru; Start-Sleep 3
+$h = [Tm.Win]::FindWindowW("TravelMode.Tray.Window", [NullString]::Value)
+[void][Tm.Win]::SetCursorPos(700, 650)
+# The same message Explorer sends for a right-click on the icon
+[void][Tm.Win]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x7B); Start-Sleep 2
+Shot "menu"
+[Windows.Forms.SendKeys]::SendWait("{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}")
+Check "tray menu switches profile" (WaitFor { (State).active -eq "endurance" })
+Start-Sleep 2; Shot "notification"
+
+$ui = Start-Process "$bin\travelmode-settings.exe" -PassThru
+Start-Sleep 6; $ui.Refresh()
+Check "settings window stays open" (-not $ui.HasExited)
+"Settings window: {0} MB while open" -f [int]($ui.WorkingSet64 / 1MB)
+Shot "settings"
+[void]$ui.CloseMainWindow()
+Check "settings window exits when closed" ($ui.WaitForExit(5000))
+Check "quit restores and exits" ((Invoke-App --quit) -eq 0 -and $tray.WaitForExit(5000) -and (Plan) -eq $before)
 if ($failed) { throw "Failed: $($failed -join ', ')" }
