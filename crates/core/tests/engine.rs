@@ -424,3 +424,43 @@ fn a_mode_that_was_removed_hands_back_the_originals() {
     assert_eq!(*r.m.values.borrow(), before);
     assert!(r.e.is_normal());
 }
+
+#[test]
+fn brightness_that_windows_puts_back_is_corrected() {
+    let mut r = rig();
+    r.m.set(&dev(Brightness), 100);
+    r.go(POWER_SAVING_ID);
+    r.m.bounce.set(Some((45, 2)));
+    r.go("normal");
+    assert_eq!(r.m.get(Brightness, Scope::Device), 100);
+    assert!(r.e.state.journal.is_empty());
+    // The same the other way round.
+    r.m.bounce.set(Some((100, 1)));
+    r.go(POWER_SAVING_ID);
+    assert_eq!(r.m.get(Brightness, Scope::Device), 45);
+}
+
+#[test]
+fn brightness_that_never_stays_keeps_its_original_for_later() {
+    let mut r = rig();
+    r.m.set(&dev(Brightness), 100);
+    r.go(POWER_SAVING_ID);
+    r.m.bounce.set(Some((45, 1000)));
+    let report = r.go("normal");
+    assert!(report.0.iter().any(|l| l.key.setting == Brightness && matches!(l.outcome, Outcome::Unresolved(_))));
+    assert_eq!((r.e.state.unresolved(), r.e.state.journal[0].original), (1, 100));
+    r.m.bounce.set(None);
+    r.e.refresh(&r.m, &r.c).unwrap();
+    assert_eq!(r.m.get(Brightness, Scope::Device), 100);
+    assert!(r.e.state.journal.is_empty());
+}
+
+#[test]
+fn brightness_keys_pressed_during_a_switch_win() {
+    let mut r = rig();
+    r.m.set(&dev(Brightness), 100);
+    r.go(POWER_SAVING_ID);
+    r.m.bounce.set(Some((70, 1)));
+    r.go("normal");
+    assert_eq!(r.m.get(Brightness, Scope::Device), 70);
+}

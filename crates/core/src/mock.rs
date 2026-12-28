@@ -15,6 +15,9 @@ pub struct Mock {
     pub ignore_write: RefCell<Vec<SettingId>>,
     pub energy_saver: Cell<bool>,
     pub before_dimming: Cell<Option<u32>>,
+    /// Brightness that Windows puts back shortly after it was changed, and how
+    /// many times it does so.
+    pub bounce: Cell<Option<(u32, u32)>>,
     pub apps: RefCell<Vec<(String, String)>>,
     /// Panic after this many writes, to simulate a crash.
     pub crash_after: Cell<Option<u32>>,
@@ -100,6 +103,12 @@ impl Backend for Mock {
     fn commit(&self) -> Result<(), BackendError> {
         self.commits.set(self.commits.get() + 1);
         Ok(())
+    }
+    fn pause(&self) {
+        if let Some((v, times)) = self.bounce.get() {
+            self.set(&Self::key(SettingId::Brightness, Scope::Device), v);
+            self.bounce.set((times > 1).then_some((v, times - 1)));
+        }
     }
     fn energy_saver_active(&self) -> bool {
         self.energy_saver.get()

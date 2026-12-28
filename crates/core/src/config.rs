@@ -71,7 +71,7 @@ impl Profile {
             name: "Power Saving".into(),
             settings: [
                 (PowerMode, Set(0)),
-                (Brightness, AtMost(45)), // Energy Saver dims this by a further 30%
+                (Brightness, AtMost(45)), // Energy Saver, when Windows starts it, dims this by a further 30%
                 (DisplayTimeout, AtMost(60)),
                 (EnergySaverThreshold, Set(100)),
                 (ProcessorEpp, Set(85)),

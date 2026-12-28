@@ -16,7 +16,7 @@ The settings window draws with DirectX 12 and asks for the integrated GPU, so op
 
 - **Power plan values are edited in the active plan.** On Modern Standby computers Windows ties the power mode to Balanced or plans derived from it, and a second plan would leave the user's own one behind. Every original value is journaled.
 - **Power mode** uses `PowerSetUserConfiguredACPowerMode` and its DC twin, looked up at run time.
-- **Energy Saver** has no documented on/off call. Travel Mode sets the documented automatic battery threshold instead and links to Windows Settings for the rest. That 100% keeps it on at every battery level follows from the documentation but is not stated there.
+- **Energy Saver** has no documented on/off call. Travel Mode sets the documented automatic battery threshold instead and links to Windows Settings for the rest. A threshold of 100% did not switch it on within 12 seconds on the one laptop tried. The settings that force it on need administrator rights, so Travel Mode does not use them.
 - **One mode.** Version 0.1 offered several profiles. People want it on or off, so there is one editable Power Saving mode.
 - **One value per setting, two power sources.** Power Saving applies to battery and external power, or to battery only. Portable power mode overrides the second choice.
 - **"At most" is the default for brightness and timeouts**, so it never makes a screen brighter or a timeout longer.

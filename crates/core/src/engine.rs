@@ -193,9 +193,16 @@ impl Engine {
             .filter(|e| b.read(&e.key).is_ok_and(|v| owned(e, v, b)))
             .map(|e| e.key.clone())
             .collect();
+        // Brightness before this switch, to recognise Windows putting it back.
+        let screens: Vec<(Key, u32)> = drop
+            .iter()
+            .chain(writes.iter().map(|(k, _)| k))
+            .filter(|k| k.setting == SettingId::Brightness)
+            .filter_map(|k| Some((k.clone(), b.read(k).ok()?)))
+            .collect();
         let mut leaving_saver = false;
         for key in drop {
-            if key.setting == SettingId::Brightness && leaving_saver {
+            if key.setting == SettingId::Brightness && leaving_saver && b.energy_saver_active() {
                 // Let Energy Saver switch off and undo its own dimming first,
                 // otherwise it could overwrite the brightness we put back.
                 let _ = b.commit();
@@ -213,9 +220,54 @@ impl Engine {
                 report.add(&key, Outcome::Failed(e));
             }
         }
+        for (key, before) in screens {
+            self.settle(b, &key, before, &mut report);
+        }
         self.state.last_report = report.clone();
         self.save()?;
         Ok(report)
+    }
+
+    /// Seen on a real laptop: Windows accepts a new brightness, reports it, and
+    /// a second later goes back to the old one. Watch for that and insist. Any
+    /// other value is somebody pressing the brightness keys, and is left alone.
+    fn settle(&mut self, b: &dyn Backend, key: &Key, before: u32, report: &mut Report) {
+        let Some(line) = report.0.iter_mut().find(|l| l.key == *key) else { return };
+        let (wanted, restoring) = match line.outcome {
+            Outcome::Restored(v) => (v, true),
+            Outcome::Applied(v) => (v, false),
+            _ => return,
+        };
+        if wanted == before {
+            return;
+        }
+        for _ in 0..16 {
+            b.pause();
+            if b.read(key) == Ok(before) {
+                let _ = b.write(key, wanted);
+            }
+        }
+        b.pause(); // the last correction needs checking too
+        if b.read(key) != Ok(before) {
+            return;
+        }
+        let error = BackendError::Failed(format!("Windows went back to {}", key.setting.describe(before)));
+        if restoring {
+            line.outcome = Outcome::Unresolved(error.clone());
+            let session = self.state.session;
+            self.state.journal.push(Entry {
+                key: key.clone(),
+                session,
+                original: wanted,
+                intended: before,
+                applied: Some(before),
+                status: Status::Unresolved,
+                time: now(),
+                error: Some(error),
+            });
+        } else {
+            line.outcome = Outcome::Failed(error);
+        }
     }
 
     fn plan(&mut self, b: &dyn Backend, key: &Key, choice: Choice, intent: Intent, report: &mut Report) -> Option<u32> {

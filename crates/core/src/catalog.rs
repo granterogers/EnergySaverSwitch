@@ -107,7 +107,7 @@ macro_rules! def {
 pub static CATALOG: &[SettingDef] = &[
     def!(EnergySaverThreshold, Power, "Energy Saver starts at", Kind::Percent(0, 100, 100),
         Mechanism::Scheme(0xde830923_a562_41af_a086_e3a2c6bad2da, 0xe69653ca_cf7f_4f05_aa73_cb833fa90ad4),
-        "Battery level at which Windows turns Energy Saver on by itself. 100% should keep it on whenever you are on battery. Windows then dims the display and takes over the power mode."),
+        "Battery level at which Windows turns Energy Saver on by itself. Windows decides when to act on it, and some laptops do not switch it on straight away. While it is on, Windows also dims the display."),
     def!(ProcessorEpp, Processor, "Energy preference", Kind::Percent(0, 100, 70),
         Mechanism::Scheme(CPU, 0x36687f9e_e3a5_4dbf_b1dc_15eb381c6863),
         "How strongly the processor favours efficiency over speed. Higher saves more. Windows may use its own value while a power mode other than Balanced is selected."),

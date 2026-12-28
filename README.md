@@ -8,11 +8,11 @@ A Windows 11 tray utility with one job: switch a laptop to Power Saving with one
 - **Works on a power bank.** Portable power mode keeps saving energy when Windows thinks it is on a wall charger.
 - **No administrator rights, no network, no telemetry.**
 
-Status: 0.2.0. Tried on one physical laptop, where version 0.1 changed and restored power mode, screen timeout and brightness cleanly. No energy saving has been measured yet. See [what has been verified](docs/decisions.md#what-has-been-verified) before relying on it.
+Status: 0.2.1. Tried on one physical laptop, where version 0.1 changed and restored power mode, screen timeout and brightness cleanly. No energy saving has been measured yet. See [what has been verified](docs/decisions.md#what-has-been-verified) before relying on it.
 
 ## Install
 
-Run `TravelMode-0.2.0-setup.exe`, or unzip the portable version anywhere. Both are produced by the Windows workflow. They are not code-signed, so Windows SmartScreen may warn, and a managed computer may block them until its administrators approve.
+Run `TravelMode-0.2.1-setup.exe`, or unzip the portable version anywhere. Both are produced by the Windows workflow. They are not code-signed, so Windows SmartScreen may warn, and a managed computer may block them until its administrators approve.
 
 ## Command line
 

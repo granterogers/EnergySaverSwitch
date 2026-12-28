@@ -77,6 +77,9 @@ impl Backend for Windows {
     fn energy_saver_active(&self) -> bool {
         read_battery_status_only().1 == Some(true)
     }
+    fn pause(&self) {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
     fn wait_for_energy_saver_off(&self) {
         for _ in 0..12 {
             if !self.energy_saver_active() {

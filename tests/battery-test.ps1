@@ -4,8 +4,8 @@
   $settle = 120; $measure = 300; $every = 5
   $order = "Normal", "Saving", "Saving", "Normal", "Normal", "Saving", "Saving", "Normal"
 
-  if (-not (Test-Path $app)) { Write-Host "Travel Mode is not installed yet. Run TravelMode-0.2.0-setup.exe first. Nothing was changed."; return }
-  if (-not (& $app --help | Select-String "--on" -SimpleMatch)) { Write-Host "This needs Travel Mode 0.2.0. Run TravelMode-0.2.0-setup.exe first. Nothing was changed."; return }
+  if (-not (Test-Path $app)) { Write-Host "Travel Mode is not installed yet. Install the latest version first. Nothing was changed."; return }
+  if (-not (& $app --help | Select-String "--on" -SimpleMatch)) { Write-Host "This needs a newer Travel Mode. Install the latest version first. Nothing was changed."; return }
   if ("$($ExecutionContext.SessionState.LanguageMode)" -ne "FullLanguage") { Write-Host "This computer restricts PowerShell, so the test cannot run. Nothing was changed."; return }
 
   function Read-Battery {
