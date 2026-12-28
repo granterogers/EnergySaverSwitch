@@ -5,7 +5,7 @@
   $order = "Normal", "Saving", "Saving", "Normal", "Normal", "Saving", "Saving", "Normal"
 
   if (-not (Test-Path $app)) { Write-Host "Travel Mode is not installed yet. Run TravelMode-0.2.0-setup.exe first. Nothing was changed."; return }
-  if (-not ((& $app --help) -match "--on")) { Write-Host "This needs Travel Mode 0.2.0. Run TravelMode-0.2.0-setup.exe first. Nothing was changed."; return }
+  if (-not (& $app --help | Select-String "--on" -SimpleMatch)) { Write-Host "This needs Travel Mode 0.2.0. Run TravelMode-0.2.0-setup.exe first. Nothing was changed."; return }
   if ("$($ExecutionContext.SessionState.LanguageMode)" -ne "FullLanguage") { Write-Host "This computer restricts PowerShell, so the test cannot run. Nothing was changed."; return }
 
   function Read-Battery {
@@ -19,7 +19,7 @@
       }
     } catch { }
     # Otherwise ask Travel Mode itself
-    $t = (& $app --status) -join " "
+    $t = (& $app --status | ForEach-Object { "$_" }) -join " " # piped, or PowerShell would not wait
     $get = { param($p) if ($t -match $p) { [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture) } }
     [pscustomobject]@{ Plugged = $t -notmatch "External power: no"; Watts = -(& $get "Power now: ([+-][\d.]+) W")
       Percent = & $get "Battery level: (\d+)%"; Full = & $get "Wh of ([\d.]+) Wh" }
