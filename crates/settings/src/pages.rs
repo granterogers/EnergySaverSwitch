@@ -23,8 +23,8 @@ fn unknown() -> String {
 fn fact(ui: &mut Ui, label: &str, value: String) {
     ui.horizontal(|ui| {
         let (muted, text) = (palette(ui).muted, palette(ui).text);
-        ui.allocate_ui_with_layout(vec2(230.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.set_width(230.0);
+        ui.allocate_ui_with_layout(vec2(300.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_width(300.0);
             ui.label(RichText::new(label).color(muted));
         });
         ui.add(egui::Label::new(RichText::new(value).color(text)).wrap());
@@ -796,7 +796,7 @@ impl App {
                         let id = e.key.setting;
                         ui.label(format!("{}{}", id.def().name, scope_label(e.key.scope)));
                         ui.label(id.describe(e.original));
-                        ui.label(e.applied.map_or("–".into(), |v| id.describe(v)));
+                        ui.label(if e.status == Status::Released { id.describe(e.original) } else { e.applied.map_or("–".into(), |v| id.describe(v)) });
                         match e.status {
                             Status::Applied => ui.label("Applied"),
                             Status::Pending => ui.label("Not confirmed"),

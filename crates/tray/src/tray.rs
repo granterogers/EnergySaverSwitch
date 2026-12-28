@@ -46,7 +46,8 @@ enum Job {
     Boost(Option<u64>, Option<String>),
     EndBoost,
     RevertDisplay,
-    Quit,
+    /// Restore and exit. The flag says whether to report problems in a window.
+    Quit(bool),
 }
 
 struct Done {
@@ -90,7 +91,7 @@ fn execute(e: &mut Engine, b: &dyn Backend, c: &Config, job: &Job) -> std::io::R
             e.state.boost = None;
             e.activate(b, c.profile(id), Intent::Explicit)
         }
-        Job::RestoreAndTell | Job::Quit => {
+        Job::RestoreAndTell | Job::Quit(_) => {
             e.state.boost = None;
             e.activate(b, None, Intent::Explicit)
         }
@@ -365,7 +366,7 @@ impl App {
             Command::BoostMinutes(m) => self.submit(Job::Boost((m > 0).then(|| now() + u64::from(m.min(1440)) * 60), None)),
             Command::EndBoost => self.submit(Job::EndBoost),
             Command::Restore => self.choose(NORMAL_ID.into()),
-            Command::RestoreAndQuit => self.submit(Job::Quit),
+            Command::RestoreAndQuit => self.submit(Job::Quit(false)),
         }
     }
 }
@@ -398,8 +399,8 @@ fn finished(done: Done) {
     };
     let unresolved = with(|a| a.state.unresolved()).unwrap_or(0);
     match &job {
-        Job::Quit => {
-            if unresolved > 0 {
+        Job::Quit(tell) => {
+            if *tell && unresolved > 0 {
                 message(&format!("Some settings could not be restored. Travel Mode will try again next time it starts.\n\n{}", describe(&report)), true);
             }
             quit();
@@ -459,7 +460,7 @@ fn request_exit() {
     let restoring = with(|a| {
         let restore = a.config.restore_on_exit && (a.state.active != NORMAL_ID || !a.state.journal.is_empty());
         if restore {
-            a.submit(Job::Quit);
+            a.submit(Job::Quit(true));
         }
         restore
     });

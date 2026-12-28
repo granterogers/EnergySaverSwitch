@@ -14,23 +14,42 @@ jobs:
       matrix:
         os: [windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
       - name: Unit and live tests
         env:
           TM_LIVE_TESTS: "1" # disposable virtual machine
-        run: cargo test --workspace --locked -- --nocapture
+        run: cargo test -p tm-core -p tm-win --locked -- --nocapture
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: rustup target add x86_64-pc-windows-msvc
       - name: Build
-        run: cargo build --release --workspace --locked
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --workspace --locked --target x86_64-pc-windows-msvc
       - name: Smoke test
         shell: pwsh
-        run: ./tests/smoke.ps1 -Bin target/release
+        run: ./tests/smoke.ps1 -Bin target/x86_64-pc-windows-msvc/release
+      - name: Installer
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress | Out-Null }
+          ./packaging/package.ps1 -Bin target/x86_64-pc-windows-msvc/release
+          ./tests/installer.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: travel-mode-${{ matrix.os }}
           path: |
-            target/release/travelmode*.exe
+            dist
             target/smoke

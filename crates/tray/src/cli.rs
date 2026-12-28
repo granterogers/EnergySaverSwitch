@@ -11,10 +11,11 @@ const HELP: &str = "Travel Mode
   travelmode --restore       Put the original settings back
   travelmode --apply <id>    Apply a profile: normal, balanced, endurance or custom-N
   travelmode --status        Show what this computer supports. Changes nothing.
+  travelmode --quit          Restore and stop the tray icon
   travelmode --uninstall     Restore, stop the tray icon and remove the sign-in entry
 
---restore, --apply and --uninstall return 0 when everything succeeded and 2
-when some settings could not be changed.";
+The commands that change settings return 0 on success and 2 if a change
+failed. Settings this computer does not support are skipped, not failures.";
 
 pub fn describe(r: &Report) -> String {
     let mut lines: Vec<String> = Vec::new();
@@ -88,7 +89,7 @@ fn switch(id: &str, command: Command) -> ExitCode {
     finish(direct(id))
 }
 
-fn uninstall() -> ExitCode {
+fn quit() -> ExitCode {
     #[cfg(windows)]
     {
         if crate::shell::lock().is_none() && tm_win::send_command(&Command::RestoreAndQuit) {
@@ -100,11 +101,16 @@ fn uninstall() -> ExitCode {
             }
         }
     }
+    // Repeats harmlessly if the tray already restored everything.
+    switch("normal", Command::Restore)
+}
+
+fn uninstall() -> ExitCode {
+    let code = quit();
     if let Err(e) = tm_win::set_autostart(false) {
         eprintln!("The sign-in entry could not be removed: {e}");
     }
-    // Repeats harmlessly if the tray already restored everything.
-    switch("normal", Command::Restore)
+    code
 }
 
 fn status() -> ExitCode {
@@ -150,6 +156,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["--restore"] => switch("normal", Command::Restore),
         ["--apply", id] => switch(id, Command::Activate(id.into())),
         ["--status"] => status(),
+        ["--quit"] => quit(),
         ["--uninstall"] => uninstall(),
         _ => {
             println!("{HELP}");

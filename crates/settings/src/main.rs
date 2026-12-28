@@ -263,7 +263,7 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(Frame::new().fill(p.page)).show(ui, |ui| {
             ScrollArea::vertical().id_salt(PAGES.iter().position(|x| x.0 == self.page)).auto_shrink(false).show(ui, |ui| {
                 Frame::new().inner_margin(Margin { left: 32, right: 32, top: 26, bottom: 32 }).show(ui, |ui| {
-                    ui.set_max_width(820.0);
+                    ui.set_max_width(ui.available_width().min(820.0));
                     let label = PAGES.iter().find(|x| x.0 == self.page).map_or("", |x| x.1);
                     ui.label(RichText::new(label).heading().color(p.text));
                     ui.add_space(8.0);
