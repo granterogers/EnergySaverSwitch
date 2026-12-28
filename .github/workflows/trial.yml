@@ -1,0 +1,37 @@
+name: Trial script
+on: push
+permissions:
+  contents: read
+jobs:
+  line:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\Downloads" | Out-Null
+          $ProgressPreference = "SilentlyContinue"; $f = "$env:USERPROFILE\Downloads\TravelMode-0.5.0-setup.exe"; Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/granterogers/EnergySaverSwitch/016cdbb2c9c3b28f117be22196d42af59b6a0911/download/TravelMode-0.5.0-setup.exe" -OutFile $f; if ((Get-FileHash $f).Hash -eq "0A1262C55595DC7D04CDC51BFB9D9A18C42EDD4572B0609D7DD59156C1A21B8F") { Get-Process travelmode-settings -ErrorAction SilentlyContinue | Stop-Process; Start-Process $f "/S" -Wait; $a = "$env:LOCALAPPDATA\Programs\Travel Mode\travelmode.exe"; Start-Process $a; "Travel Mode $((Get-Item $a).VersionInfo.FileVersion) is installed and running. The old version is gone." } else { "The download was incomplete. Nothing was changed." }
+          Start-Sleep 3; & "$env:LOCALAPPDATA\Programs\Travel Mode\travelmode.exe" --on | Out-Host; Start-Sleep 3
+          $ProgressPreference = "SilentlyContinue"; $f = "$env:USERPROFILE\Downloads\TravelMode-0.6.0-setup.exe"; Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/granterogers/EnergySaverSwitch/c2c2a9007160d094561ecb071f7f51fc0997f62f/download/TravelMode-0.6.0-setup.exe" -OutFile $f; if ((Get-FileHash $f).Hash -eq "9F3EF4F7C2FB50002B87C190E9B22D7BB3242622899F7B6E8DF096D8FE8FD035") { Get-Process travelmode-settings -ErrorAction SilentlyContinue | Stop-Process; Start-Process $f "/S" -Wait; $a = "$env:LOCALAPPDATA\Programs\Travel Mode\travelmode.exe"; Start-Process $a; "Travel Mode $((Get-Item $a).VersionInfo.FileVersion) is installed and running. The old version is gone." } else { "The download was incomplete. Nothing was changed." }
+          Start-Sleep 3
+          "RESULT line: $((Get-Process travelmode*).ForEach({ $_.ProcessName + ' ' + $_.FileVersion }) -join ', ')"
+  real:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          (Get-Content Cargo.toml -Raw) -replace '(?m)^version = "0.6.0"', 'version = "0.5.9"' | Set-Content Cargo.toml
+          rustup target add x86_64-pc-windows-msvc
+          $env:RUSTFLAGS = "-C target-feature=+crt-static"
+          cargo build --release --workspace --target x86_64-pc-windows-msvc 2>&1 | Select-Object -Last 2
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress | Out-Null }
+          ./packaging/package.ps1 | Out-Null
+          Start-Process (Get-ChildItem dist\*0.5.9-setup.exe).FullName /S -Wait
+          $x = "$env:LOCALAPPDATA\Programs\Travel Mode\travelmode.exe"
+          Start-Process $x; Start-Sleep 3
+          "RESULT before: $((Get-Process travelmode).FileVersion)"
+          $t = Get-Date
+          foreach ($i in 1..90) { Start-Sleep 2; $p = Get-Process travelmode -ErrorAction SilentlyContinue; if ($p.FileVersion -eq "0.6.0") { break } }
+          "RESULT after $([int]((Get-Date) - $t).TotalSeconds) s, untouched: $((Get-Process travelmode).FileVersion)"
