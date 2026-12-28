@@ -56,6 +56,6 @@ Automatically, on every push, on Windows Server and Windows 11 virtual machines:
 
 With a simulated laptop: a crash before every single write, denied, unsupported and silently ignored changes, missing devices, damaged files, battery arithmetic and rules.
 
-On one physical Windows 11 laptop, plugged in: reading every supported setting, and applying and restoring the Balanced profile, including brightness and power mode, with `tests/trial.ps1`.
+On one physical Windows 11 laptop: reading every supported setting, and applying and restoring the Balanced profile, including brightness and power mode, with `tests/trial.ps1`.
 
 **Not verified:** changing the refresh rate or radios, Maximum Endurance and Energy Saver, battery drain readings and runtime, Modern Standby, GPU figures on a hybrid laptop, coexistence with Dell Optimizer, whether processor preferences take effect while a power mode other than Balanced is chosen, and **any energy saving**. The default profiles are starting points, not measured optima. [Testing](testing.md) covers how to settle these.
