@@ -1,0 +1,19 @@
+name: Trial script
+on: push
+permissions:
+  contents: read
+jobs:
+  line:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\Downloads" | Out-Null
+          $ProgressPreference = "SilentlyContinue"; $f = "$env:USERPROFILE\Downloads\TravelMode-0.2.0-setup.exe"; Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/granterogers/EnergySaverSwitch/ee07247d8c2be9934bc4fce7863f47c2ca07c073/download/TravelMode-0.2.0-setup.exe" -OutFile $f; if ((Get-FileHash $f).Hash -eq "2173EA57C16628FCDCF8351A7544BC72A7D2B30C260BB125DAC0D9E078919387") { $old = "$env:USERPROFILE\Downloads\Travel Mode\travelmode.exe"; if (Test-Path $old) { & $old --quit | Out-Host }; Start-Process $f "/S" -Wait; Start-Process "$env:LOCALAPPDATA\Programs\Travel Mode\travelmode.exe"; "Travel Mode is installed and running." } else { "The download was incomplete. Nothing was installed." }
+          Start-Sleep 3; $a = "$env:LOCALAPPDATA\Programs\Travel Mode\travelmode.exe"; & $a --on | Out-Host; Start-Sleep 3
+          Get-Process travelmode | Select-Object Path, FileVersion | Format-List
+          $ProgressPreference = "SilentlyContinue"; $f = "$env:USERPROFILE\Downloads\TravelMode-0.3.0-setup.exe"; Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/granterogers/EnergySaverSwitch/5d9f031b72184c947e5a18341ee84d170ef77ac0/download/TravelMode-0.3.0-setup.exe" -OutFile $f; if ((Get-FileHash $f).Hash -eq "34DB877E47B238E48A8279835CEBA5FC729CE3C4C3FA8CC7DB9004A4798211D3") { Start-Process $f "/S" -Wait; Start-Process "$env:LOCALAPPDATA\Programs\Travel Mode\travelmode.exe"; "Travel Mode 0.3.0 is installed and running." } else { "The download was incomplete. Nothing was installed." }
+          Start-Sleep 3; Get-Process travelmode | Select-Object Path, FileVersion | Format-List
+          & $a --on | Out-Host; Start-Sleep 6; & $a --status | Out-Host
+          & $a --restore | Out-Host; & $a --status | Out-Host
