@@ -369,3 +369,42 @@ fn a_timeout_cap_shortens_never() {
     r.go("normal");
     assert_eq!(r.m.get(DisplayTimeout, Scope::External), 0);
 }
+
+/// Settings read from a real mobile workstation with timeouts turned off, where
+/// Windows stores one "never" as i32::MAX instead of zero.
+#[test]
+fn a_real_laptop_with_everything_set_to_never_round_trips() {
+    let mut r = rig();
+    for (id, battery, external) in [
+        (EnergySaverThreshold, 30, 0),
+        (ProcessorEpp, 50, 25),
+        (ProcessorEppClass1, 50, 25),
+        (DisplayTimeout, 0, 0),
+        (SleepTimeout, 0, 0),
+        (HibernateTimeout, 0x7FFF_FFFF, 0),
+        (PowerMode, 2, 2),
+    ] {
+        r.m.set(&Mock::key(id, Scope::Battery), battery);
+        r.m.set(&Mock::key(id, Scope::External), external);
+    }
+    r.m.set(&dev(Brightness), 100);
+    let before = r.m.values.borrow().clone();
+    for (id, brightness, screen) in [(BALANCED_ID, 60, 180), (ENDURANCE_ID, 45, 60)] {
+        r.go(id);
+        for (k, v) in r.m.values.borrow().iter().filter(|(k, v)| before[*k] != **v) {
+            println!("{id}: {:?} {:?}: {} -> {}", k.setting, k.scope, k.setting.describe(before[k]), k.setting.describe(*v));
+        }
+        assert_eq!(r.m.get(PowerMode, Scope::Battery), 0);
+        assert_eq!(r.m.get(Brightness, Scope::Device), brightness);
+        assert_eq!(r.m.get(DisplayTimeout, Scope::Battery), screen);
+        r.go("normal");
+        assert_eq!(*r.m.values.borrow(), before);
+    }
+    // A profile that does limit the odd "never" shortens it and puts it back.
+    r.c.profiles[0].settings.insert(HibernateTimeout, Choice::AtMost(3600));
+    r.go(BALANCED_ID);
+    assert_eq!(r.m.get(HibernateTimeout, Scope::Battery), 3600);
+    r.go("normal");
+    assert_eq!(*r.m.values.borrow(), before);
+    assert_eq!(HibernateTimeout.describe(0x7FFF_FFFF), "Never");
+}

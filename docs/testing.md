@@ -4,7 +4,7 @@ Get approval first if the computer is managed by an organisation.
 
 ## 1. First run, about 15 minutes
 
-1. Run `travelmode --status` and keep the output. It changes nothing.
+1. In PowerShell, in the program folder, run `.\travelmode.exe --status | Out-Host` and keep the output. It changes nothing.
 2. Record a baseline: `powercfg /query SCHEME_CURRENT > before.txt`. Note brightness and power mode.
 3. Start Travel Mode, choose Balanced, then check each item under **Diagnostics and recovery**.
 4. Choose Normal Mode. `powercfg /query SCHEME_CURRENT > after.txt` must match `before.txt`, and brightness and power mode must be back.

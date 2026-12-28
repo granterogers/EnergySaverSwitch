@@ -10,6 +10,8 @@ Try these in order. Each is safe to repeat.
    travelmode.exe --restore
    ```
 
+   In PowerShell, type `.\travelmode.exe --restore | Out-Host` instead.
+
    It lists each setting and says so plainly if one could not be restored.
 
 The originals are kept in `%LOCALAPPDATA%\TravelMode\data\state.json`, or in the `data` folder of the portable version. Each entry under `journal` has an `original` value. Do not delete this file while a Travel profile is active.

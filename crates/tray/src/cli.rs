@@ -143,8 +143,16 @@ fn status() -> ExitCode {
         };
         println!("{:<42} {text}", d.name);
     }
-    println!("\nRefresh rates: {:?}", tm_win::refresh_rates());
-    println!("Battery: {:#?}", tm_win::read_battery());
+    let rates: Vec<String> = tm_win::refresh_rates().iter().map(|r| format!("{r} Hz")).collect();
+    println!("{:<42} {}", "Refresh rates offered", rates.join(", "));
+    let r = tm_win::read_battery();
+    let wh = |v: Option<u64>| v.map_or("unknown".into(), |v| format!("{:.1} Wh", v as f64 / 1000.0));
+    println!("\nBattery level: {}", r.percent.map_or("unknown".into(), |p| format!("{p}%")));
+    println!("Battery charge: {} of {}, {} when new", wh(r.remaining_mwh), wh(r.full_mwh), wh(r.rated_mwh));
+    println!("Charge cycles: {}", r.cycles.map_or("unknown".into(), |c| c.to_string()));
+    println!("Power now: {}", r.rate_mw.map_or("unknown".into(), |m| format!("{:+.1} W (minus means discharging)", m as f64 / 1000.0)));
+    let yes = |v: Option<bool>| v.map_or("unknown", |v| if v { "yes" } else { "no" });
+    println!("External power: {}. Energy Saver on: {}.", yes(r.on_external_power), yes(r.energy_saver));
     ExitCode::SUCCESS
 }
 

@@ -15,6 +15,12 @@ Run `TravelMode-0.1.0-setup.exe`, or unzip the portable version anywhere. Both a
 
 ## Command line
 
+Open a terminal in the program folder. PowerShell needs `.\` in front, and `| Out-Host` makes it wait for the output:
+
+```
+.\travelmode.exe --status | Out-Host
+```
+
 ```
 travelmode --status      Show what this computer supports. Changes nothing.
 travelmode --apply ID    normal, balanced, endurance or custom-N

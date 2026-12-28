@@ -223,7 +223,8 @@ impl SettingId {
 
 pub fn seconds_label(s: u32) -> String {
     match s {
-        0 => "Never".into(),
+        // Windows stores zero for never, but some computers use a huge number.
+        s if s == 0 || s >= 0x7FFF_FFFF => "Never".into(),
         s if s % 3600 == 0 => plural(s / 3600, "hour"),
         s if s % 60 == 0 => plural(s / 60, "minute"),
         s => plural(s, "second"),
