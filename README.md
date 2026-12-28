@@ -7,7 +7,7 @@ A Windows 11 tray utility that switches a laptop between its normal settings and
 - **Works on a power bank.** Portable power mode keeps saving energy when Windows thinks it is on a wall charger.
 - **No administrator rights, no network, no telemetry.**
 
-Status: 0.1.0. Not yet tested on a physical laptop. See [what has been verified](docs/decisions.md#what-has-been-verified) before relying on it.
+Status: 0.1.0. Tried on one physical laptop, where the Balanced profile applied and restored cleanly. No energy saving has been measured yet. See [what has been verified](docs/decisions.md#what-has-been-verified) before relying on it.
 
 ## Install
 
