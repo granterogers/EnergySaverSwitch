@@ -465,3 +465,21 @@ fn brightness_keys_pressed_during_a_switch_win() {
     r.go("normal");
     assert_eq!(r.m.get(Brightness, Scope::Device), 70);
 }
+
+#[test]
+fn radios_return_when_the_slider_moves_to_a_stop_that_keeps_them() {
+    let mut r = rig();
+    r.c.saving_mut().settings.insert(WifiRadio, Choice::Set(0));
+    r.c.saving_mut().settings.insert(BluetoothRadio, Choice::Set(0));
+    r.go(POWER_SAVING_ID);
+    assert_eq!((r.m.get(WifiRadio, Scope::Device), r.m.get(BluetoothRadio, Scope::Device)), (0, 0));
+    r.c.set_level(2);
+    r.go(POWER_SAVING_ID);
+    assert_eq!((r.m.get(WifiRadio, Scope::Device), r.m.get(BluetoothRadio, Scope::Device)), (1, 1));
+    r.c.set_level(3);
+    r.go(POWER_SAVING_ID);
+    assert_eq!(r.m.get(WifiRadio, Scope::Device), 0, "the stop remembers it");
+    r.go("normal");
+    assert_eq!((r.m.get(WifiRadio, Scope::Device), r.m.get(BluetoothRadio, Scope::Device)), (1, 1));
+    assert!(r.e.state.journal.is_empty());
+}

@@ -81,6 +81,21 @@ pub fn toggle_row(ui: &mut Ui, label: &str, text: &str, on: &mut bool) -> bool {
     row(ui, label, text, |ui| toggle(ui, on, label).changed())
 }
 
+/// Compact row for a switch, using the full width for its text.
+pub fn switch_row(ui: &mut Ui, label: &str, text: &str, on: &mut bool) -> bool {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+    let split = rect.right() - 60.0;
+    let words = Rect::from_min_max(rect.min, pos2(split, rect.bottom()));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(words), |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        name(ui, label);
+        help(ui, text);
+    });
+    let side = Rect::from_min_max(pos2(split, rect.top()), rect.max);
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(side).layout(layout), |ui| toggle(ui, on, label).changed()).inner
+}
+
 /// Drop-down whose entries are values.
 pub fn choose<T: PartialEq + Clone>(ui: &mut Ui, id: &str, value: &mut T, options: &[(T, String)]) -> bool {
     let mut changed = false;

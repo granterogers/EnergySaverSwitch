@@ -190,6 +190,8 @@ pub struct Config {
     pub profiles: Vec<Profile>,
     /// Last slider stop, from 1 to `MAX_LEVEL`.
     pub level: u8,
+    /// Stops that were changed. The current one lives in the profile.
+    pub edited_levels: BTreeMap<u8, BTreeMap<SettingId, Choice>>,
     pub rules: Vec<Rule>,
     pub left_click: LeftClick,
     pub theme: Theme,
@@ -212,6 +214,7 @@ impl Default for Config {
             version: CONFIG_VERSION,
             profiles: vec![Profile::power_saving()],
             level: MAX_LEVEL,
+            edited_levels: BTreeMap::new(),
             rules: vec![],
             left_click: LeftClick::Settings,
             theme: Theme::System,
@@ -225,11 +228,6 @@ impl Default for Config {
             boost_apps: vec![],
         }
     }
-}
-
-/// Whether the slider decides this setting. The last stop uses all of them.
-pub fn on_slider(id: SettingId) -> bool {
-    level_settings(MAX_LEVEL).contains_key(&id)
 }
 
 impl Config {
@@ -253,7 +251,7 @@ impl Config {
             // new recommendation; edited ones stay.
             c.left_click = LeftClick::Settings;
             c.level = 3;
-            if c.current_level() == Some(3) {
+            if !c.is_edited() {
                 c.set_level(MAX_LEVEL);
             }
         }
@@ -278,6 +276,9 @@ impl Config {
             r.profile = POWER_SAVING_ID.into();
         }
         self.level = self.level.clamp(1, MAX_LEVEL);
+        self.edited_levels.retain(|l, s| {
+            (1..=MAX_LEVEL).contains(l) && Profile { settings: s.clone(), ..Profile::power_saving() }.validate().is_ok()
+        });
         self.sample_seconds = self.sample_seconds.clamp(10, 600);
         self.reserve_percent = self.reserve_percent.min(50);
         self.rule_cooldown_seconds = self.rule_cooldown_seconds.clamp(10, 3600);
@@ -296,23 +297,32 @@ impl Config {
         &mut self.profiles[i]
     }
 
-    /// Moves the slider. Settings that no stop uses, such as the lid or
-    /// efficient apps, are left as they are.
+    /// Moves the slider. Each stop keeps the changes made to it.
     pub fn set_level(&mut self, level: u8) {
+        let current = self.saving().settings.clone();
+        if self.is_edited() {
+            self.edited_levels.insert(self.level, current);
+        } else {
+            self.edited_levels.remove(&self.level);
+        }
         self.level = level.clamp(1, MAX_LEVEL);
-        let new = level_settings(self.level);
-        let p = self.saving_mut();
-        p.settings.retain(|id, _| !on_slider(*id));
-        p.settings.extend(new);
+        let new = self.edited_levels.get(&self.level).cloned();
+        self.saving_mut().settings = new.unwrap_or_else(|| level_settings(self.level));
     }
 
-    /// The stop that matches the settings, or `None` once they were edited.
-    pub fn current_level(&self) -> Option<u8> {
-        let mut now = self.saving().settings.clone();
-        now.retain(|id, _| on_slider(*id));
-        let matches = |l: &u8| level_settings(*l) == now;
-        // Prefer the remembered stop.
-        Some(self.level).filter(matches).or_else(|| (1..=MAX_LEVEL).find(matches))
+    /// Whether the current stop differs from what it does by default.
+    pub fn is_edited(&self) -> bool {
+        self.saving().settings != level_settings(self.level)
+    }
+
+    /// Back to the default for the current stop.
+    pub fn reset_level(&mut self) {
+        self.edited_levels.remove(&self.level);
+        self.saving_mut().settings = level_settings(self.level);
+    }
+
+    pub fn level_name(&self) -> &'static str {
+        LEVELS[usize::from(self.level.clamp(1, MAX_LEVEL)) - 1]
     }
 
     pub fn display_name(&self, id: &str) -> String {

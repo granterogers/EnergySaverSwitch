@@ -9,7 +9,7 @@ use tm_core::command::Command;
 use tm_core::config::*;
 use tm_core::engine::{Outcome, Status};
 use tm_core::rules::{Rule, Trigger};
-use tm_core::Scope;
+use tm_core::{Scope, SettingId};
 
 type Options<T> = Vec<(T, String)>;
 
@@ -149,7 +149,11 @@ impl App {
                 });
             });
         }
-        card(ui, |ui| self.slider(ui, state.active != NORMAL_ID || boosting));
+        let on = state.active != NORMAL_ID || boosting;
+        card(ui, |ui| self.slider(ui, on));
+        if on {
+            card(ui, |ui| self.extras(ui));
+        }
         ui.add_space(4.0);
         if !self.advanced && ui.button("Advanced settings").clicked() {
             self.show_advanced(ui.ctx(), true);
@@ -183,18 +187,50 @@ impl App {
             help(ui, "Nothing is changed. Move the slider to start saving.");
             return;
         }
-        let edited = self.config.current_level().is_none();
         let (head, text) = match self.config.level {
-            _ if edited => ("Your own mix", "You changed some settings under Advanced. Moving the slider replaces them."),
             1 => ("A little dimmer", "The screen and power mode save a little. Apps still feel quick."),
             2 => ("Everyday saving", "A dimmer screen and a gentler processor."),
             3 => ("Browsing and writing", "A dim screen that turns off after a minute without use, and a slower processor."),
             _ => ("Films, or making the battery last", "The dimmest screen and the slowest processor. Apps feel slower."),
         };
-        name(ui, head);
+        // On the same line, so nothing below moves when a switch is used.
+        name(ui, &if self.config.is_edited() { format!("{head} (with your changes)") } else { head.to_string() });
         help(ui, text);
         ui.add_space(6.0);
-        help(ui, "Films keep the screen on. You can change the brightness with your keyboard at any time.");
+        help(ui, "Films keep the screen on. Your brightness keys still work.");
+    }
+
+    /// Bigger savings with a catch, so they are off until chosen. Like
+    /// everything else they belong to the current stop.
+    fn extras(&mut self, ui: &mut Ui) {
+        use SettingId::*;
+        ui.spacing_mut().item_spacing.y = 4.0;
+        title(ui, "Extra savings");
+        help(ui, &format!("Remembered for {}. Everything comes back when you slide to Off.", self.config.level_name()));
+        ui.add_space(6.0);
+        let slowest = self.rates.iter().copied().filter(|r| *r >= 40).min().filter(|_| self.rates.len() > 1);
+        let mut list: Vec<(&[SettingId], u32, String, &str)> = vec![
+            (&[WifiRadio], 0, "Turn Wi-Fi off".into(), "No internet. Download films first."),
+            (&[BluetoothRadio], 0, "Turn Bluetooth off".into(), "Disconnects wireless headphones, mice and keyboards."),
+            (&[ProcessorMax, ProcessorMaxClass1], 50, "Limit the processor to half speed".into(), "Everything feels slow. Turn this off if a film stutters."),
+        ];
+        if let Some(hz) = slowest {
+            list.push((&[RefreshRate], hz, format!("Slow the screen to {hz} Hz"), "Scrolling is less smooth. The screen blinks and you confirm it."));
+        }
+        for (ids, value, label, text) in list {
+            let mut on = self.config.saving().settings.get(&ids[0]) == Some(&Choice::Set(value));
+            let gone = matches!(self.capabilities.get(&ids[0]), Some(Capability::Unavailable(_)));
+            let text = if gone { "Not available on this computer." } else { text };
+            ui.add_enabled_ui(!gone || on, |ui| {
+                if switch_row(ui, &label, text, &mut on) {
+                    let s = &mut self.config.saving_mut().settings;
+                    for id in ids {
+                        if on { s.insert(*id, Choice::Set(value)) } else { s.remove(id) };
+                    }
+                    self.save_now();
+                }
+            });
+        }
     }
 
     fn portable_row(&mut self, ui: &mut Ui) {
@@ -225,10 +261,11 @@ impl App {
 
     /// Reminds people that a page edits the mode, not Windows right now.
     fn note(&mut self, ui: &mut Ui) {
-        help(ui, if self.live.state.active == POWER_SAVING_ID {
-            "Power Saving is on, so changes here take effect straight away."
+        let level = self.config.level_name();
+        help(ui, &if self.live.state.active == POWER_SAVING_ID {
+            format!("You are changing {level}, which is on now, so changes take effect straight away. Each slider position keeps its own.")
         } else {
-            "These apply only while Power Saving is on."
+            format!("You are changing {level}. Each slider position keeps its own changes.")
         });
         ui.add_space(6.0);
     }
@@ -278,7 +315,7 @@ impl App {
     fn saving(&mut self, ui: &mut Ui) {
         self.note(ui);
                 for d in CATALOG.iter().filter(|d| d.kind != Kind::Internal) {
-            if on_slider(d.id) || self.config.saving().settings.contains_key(&d.id) {
+            if level_settings(MAX_LEVEL).contains_key(&d.id) || self.config.saving().settings.contains_key(&d.id) {
                 card(ui, |ui| self.setting(ui, d));
             }
         }
@@ -296,11 +333,11 @@ impl App {
             help(ui, "The screen stays on while a film plays, because video players ask Windows for that. If the picture is too dark, turn the brightness up with your keyboard. Travel Mode will not turn it down again until you next switch Power Saving on.");
         });
         card(ui, |ui| {
-            let reset = row(ui, "Undo my changes", "Puts back what the slider position stands for. Other settings stay.", |ui| {
-                ui.add_enabled_ui(self.config.current_level().is_none(), |ui| ui.button("Reset").clicked()).inner
+            let reset = row(ui, &format!("Reset {}", self.config.level_name()), "Undoes every change you made to this slider position.", |ui| {
+                ui.add_enabled_ui(self.config.is_edited(), |ui| ui.button("Reset").clicked()).inner
             });
             if reset {
-                self.config.set_level(self.config.level);
+                self.config.reset_level();
                 self.save_now();
             }
         });

@@ -284,11 +284,11 @@ fn slider_stops_are_valid_and_each_saves_at_least_as_much() {
         }
     }
     let mut c = Config::default();
-    assert_eq!(c.current_level(), Some(MAX_LEVEL));
+    assert!(!c.is_edited());
     for l in 1..=MAX_LEVEL {
         c.set_level(l);
         c.saving().validate().unwrap();
-        assert_eq!(c.current_level(), Some(l));
+        assert!(!c.is_edited());
         for id in level_settings(MAX_LEVEL).keys().filter(|_| l > 1) {
             let (a, b) = (level_settings(l - 1), level_settings(l));
             assert!(saving(*id, b.get(id)) >= saving(*id, a.get(id)), "{id:?} at {l}");
@@ -297,16 +297,23 @@ fn slider_stops_are_valid_and_each_saves_at_least_as_much() {
 }
 
 #[test]
-fn slider_replaces_its_own_settings_and_keeps_the_rest() {
+fn every_stop_remembers_its_own_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
     let mut c = Config::default();
-    c.saving_mut().settings.insert(SettingId::LidAction, Choice::Set(1));
-    assert_eq!(c.current_level(), Some(MAX_LEVEL), "a setting outside the slider is not an edit of it");
-    c.saving_mut().settings.insert(SettingId::Brightness, Choice::AtMost(55));
-    assert_eq!(c.current_level(), None);
+    c.saving_mut().settings.insert(SettingId::BluetoothRadio, Choice::Set(0));
+    c.saving_mut().settings.insert(SettingId::Brightness, Choice::AtMost(40));
+    let mine = c.saving().settings.clone();
     c.set_level(2);
-    assert_eq!(c.current_level(), Some(2));
-    assert_eq!(c.saving().settings[&SettingId::LidAction], Choice::Set(1));
-    assert!(!c.saving().settings.contains_key(&SettingId::ProcessorBoost));
+    assert_eq!((c.saving().settings.clone(), c.is_edited()), (level_settings(2), false));
+    c.save(&path).unwrap();
+    let mut c = Config::load(&path).unwrap();
+    c.set_level(MAX_LEVEL);
+    assert_eq!((c.saving().settings.clone(), c.is_edited()), (mine, true));
+    c.reset_level();
+    c.set_level(1);
+    c.set_level(MAX_LEVEL);
+    assert!(!c.is_edited(), "a reset is not undone by moving the slider");
 }
 
 #[test]
@@ -319,5 +326,6 @@ fn upgrading_moves_untouched_settings_to_maximum() {
     raw["version"] = 1.into();
     raw.as_object_mut().unwrap().remove("level");
     std::fs::write(&path, raw.to_string()).unwrap();
-    assert_eq!(Config::load(&path).unwrap().current_level(), Some(MAX_LEVEL));
+    let c = Config::load(&path).unwrap();
+    assert_eq!((c.level, c.is_edited()), (MAX_LEVEL, false));
 }

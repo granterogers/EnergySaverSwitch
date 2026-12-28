@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use tm_core::battery::{duration_label, tooltip, Estimator, Reading, Runtime, Usage};
 use tm_core::command::{Command, AVERAGE_TAG, MESSAGE_TAG, WINDOW_CLASS};
-use tm_core::config::{Config, LeftClick, Paths, LEVELS, NORMAL_ID};
+use tm_core::config::{Config, LeftClick, Paths, NORMAL_ID};
 use tm_core::engine::{now, Engine, Intent, Outcome, Report, State};
 use tm_core::icon::Mark;
 use tm_core::rules::{watched_apps, Automation, Facts};
@@ -516,7 +516,7 @@ unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
     add(menu, MF_STRING, ID_NORMAL, "Normal")?;
     let mut selected = ID_NORMAL;
     for (i, p) in config.profiles.iter().enumerate() {
-        let level = config.current_level().map_or("custom", |l| LEVELS[l as usize - 1]).to_lowercase();
+        let level = config.level_name().to_lowercase();
         add(menu, MF_STRING, ID_PROFILE + i, &format!("{}, {level}", config.display_name(&p.id)))?;
         if p.id == state.active {
             selected = ID_PROFILE + i;

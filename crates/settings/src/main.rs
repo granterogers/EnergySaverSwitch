@@ -18,7 +18,7 @@ use tm_core::{store, SettingId};
 use tm_win::GpuReport;
 use widgets::Icon;
 
-const SIMPLE: [f32; 2] = [640.0, 640.0];
+const SIMPLE: [f32; 2] = [640.0, 860.0];
 const FULL: [f32; 2] = [1080.0, 740.0];
 
 pub const PAGES: &[(Icon, &str, &str)] = &[
