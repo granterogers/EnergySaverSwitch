@@ -4,8 +4,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
     Normal,
-    Balanced,
-    Endurance,
+    Saving,
     Boost,
 }
 
@@ -38,8 +37,7 @@ pub fn render(size: u32, mark: Mark, line: [u8; 3]) -> Vec<u8> {
             let inner = |x0: f32, x1: f32| round_rect(x, y, (x0 + x1) / 2.0, 14.0, (x1 - x0) / 2.0, 4.5, 0.9);
             let fill = match mark {
                 Mark::Normal => 0.0,
-                Mark::Balanced => cover(inner(5.6, 12.0)),
-                Mark::Endurance => cover(inner(5.6, 18.4)),
+                Mark::Saving => cover(inner(5.6, 18.4)),
                 Mark::Boost => cover(bolt(x, y)),
             };
             let a = outline.max(fill);

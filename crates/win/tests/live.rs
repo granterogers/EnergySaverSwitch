@@ -47,7 +47,7 @@ fn real_windows() {
     let before = snapshot(&*b, &ids);
     let dir = std::env::temp_dir().join(format!("tm-live-{}", std::process::id()));
     let state = dir.join("state.json");
-    let mut p = Profile::endurance();
+    let mut p = Profile::power_saving();
     p.settings = [
         (PowerMode, Choice::Set(0)),
         (DisplayTimeout, Choice::Set(120)),
@@ -97,7 +97,7 @@ fn real_windows() {
 
 fn efficiency_mode(b: &dyn Backend, dir: &std::path::Path) {
     let mut child = Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap();
-    let mut p = Profile::balanced();
+    let mut p = tm_core::mock::balanced();
     p.settings.clear();
     p.efficient_apps = vec!["PING.EXE".into()];
     let mut e = Engine::open(dir.join("eco.json")).unwrap();

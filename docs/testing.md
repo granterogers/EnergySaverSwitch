@@ -6,22 +6,23 @@ Get approval first if the computer is managed by an organisation.
 
 1. In PowerShell, in the program folder, run `.\travelmode.exe --status | Out-Host` and keep the output. It changes nothing.
 2. Record a baseline: `powercfg /query SCHEME_CURRENT > before.txt`. Note brightness and power mode.
-3. Start Travel Mode, choose Balanced, then check each item under **Diagnostics and recovery**.
-4. Choose Normal Mode. `powercfg /query SCHEME_CURRENT > after.txt` must match `before.txt`, and brightness and power mode must be back.
-5. Repeat with Maximum Endurance, and after ending `travelmode.exe` in Task Manager and starting it again.
+3. Start Travel Mode, switch Power Saving on, then check each item under **Diagnostics and recovery**.
+4. Choose Normal. `powercfg /query SCHEME_CURRENT > after.txt` must match `before.txt`, and brightness and power mode must be back.
+5. Repeat after ending `travelmode.exe` in Task Manager and starting it again.
 6. Repeat once docked, once with the lid closed and once across a restart.
-7. If Dell Optimizer or similar is installed, wait ten minutes in a Travel profile and check whether it changes the power mode back.
+7. If Dell Optimizer or similar is installed, wait ten minutes with Power Saving on and check whether it changes the power mode back.
 
 ## 2. Does it save energy?
 
-Turn on **Monitoring > Record measurements to a file**. Compare, one at a time:
+The quick way is `tests/battery-test.ps1`. Pasted into PowerShell on an unplugged laptop, it alternates Normal and Power Saving for about an hour with the screen on and the same small task running, then prints the difference and its margin.
+
+To compare other tools too, turn on **Monitoring > Record measurements to a file**. Compare, one at a time:
 
 1. Normal settings
 2. Windows Energy Saver alone
 3. Best power efficiency alone
 4. The manufacturer's battery mode alone
-5. Travel Mode Balanced
-6. Travel Mode Maximum Endurance
+5. Travel Mode Power Saving
 
 For each: unplug, start between 80% and 90%, wait five minutes, then run the same workload for at least 20 minutes. Do every case three times in mixed order. Keep brightness, Wi-Fi network, room temperature, open apps and external displays the same, except where the setting itself is under test.
 

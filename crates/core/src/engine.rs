@@ -92,7 +92,6 @@ pub struct State {
     /// Treat external power as limited, whatever Windows reports.
     pub portable: bool,
     pub automation_paused: bool,
-    pub last_travel: Option<String>,
     pub last_report: Report,
 }
 impl Default for State {
@@ -105,7 +104,6 @@ impl Default for State {
             boost: None,
             portable: false,
             automation_paused: false,
-            last_travel: None,
             last_report: Report::default(),
         }
     }
@@ -161,9 +159,6 @@ impl Engine {
             self.state.session += 1;
         }
         self.state.active = profile.map_or(NORMAL_ID, |p| p.id.as_str()).into();
-        if let Some(p) = profile {
-            self.state.last_travel = Some(p.id.clone());
-        }
 
         let wanted = profile.map_or_else(Vec::new, |p| wanted(b, p, self.state.portable, &mut report));
         let mut writes = Vec::new();

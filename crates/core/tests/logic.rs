@@ -1,6 +1,7 @@
 use tm_core::battery::*;
 use tm_core::catalog::*;
 use tm_core::config::*;
+use tm_core::mock::BALANCED_ID;
 use tm_core::rules::*;
 use tm_core::SettingId;
 
@@ -114,13 +115,13 @@ fn hovering_does_not_flood_the_estimator() {
 #[test]
 fn tooltip_text() {
     let e = fed(18_400);
-    let t = tooltip("Travel Mode — Balanced", &discharging(18_400, 69_153), &e, 5, false, None);
-    assert_eq!(t, "Travel Mode — Balanced\nBattery: 76%\nDischarging: 18.4 W\nEstimated remaining: 3h 30m");
+    let t = tooltip("Normal", &discharging(18_400, 69_153), &e, 5, false, None);
+    assert_eq!(t, "Normal\nBattery: 76%\nDischarging: 18.4 W\nEstimated remaining: 3h 30m");
     let mut p = discharging(0, 90_991);
     p.on_external_power = Some(true);
     p.rate_mw = Some(0);
-    assert_eq!(tooltip("Travel Mode — Maximum Endurance", &p, &e, 5, true, None),
-        "Travel Mode — Maximum Endurance\nBattery: 100%\nExternal power connected\nPortable power mode active");
+    assert_eq!(tooltip("Power Saving", &p, &e, 5, true, None),
+        "Power Saving\nBattery: 100%\nExternal power connected\nPortable power mode active");
     p.rate_mw = Some(-6_000);
     assert!(tooltip("x", &p, &e, 5, true, None).contains("still draining: 6.0 W"));
     assert!(tooltip(&"é".repeat(300), &p, &e, 5, true, None).encode_utf16().count() <= 127);
@@ -172,7 +173,7 @@ fn manual_choice_beats_rules_until_circumstances_change() {
 
 #[test]
 fn battery_threshold_does_not_oscillate() {
-    let rules = [rule(Trigger::BatteryBelow(20), ENDURANCE_ID)];
+    let rules = [rule(Trigger::BatteryBelow(20), POWER_SAVING_ID)];
     let mut a = Automation::default();
     a.prime(&rules, &facts(0, false, 25));
     let mut active = "normal".to_string();
@@ -184,14 +185,14 @@ fn battery_threshold_does_not_oscillate() {
             switches += 1;
         }
     }
-    assert_eq!((switches, active.as_str()), (1, ENDURANCE_ID));
+    assert_eq!((switches, active.as_str()), (1, POWER_SAVING_ID));
 }
 
 #[test]
 fn earlier_rules_win_and_disabled_rules_do_nothing() {
-    let mut rules = vec![rule(Trigger::BatteryBelow(20), ENDURANCE_ID), rule(Trigger::OnBattery, BALANCED_ID)];
+    let mut rules = vec![rule(Trigger::BatteryBelow(20), POWER_SAVING_ID), rule(Trigger::OnBattery, BALANCED_ID)];
     let f = facts(100, false, 10);
-    assert_eq!(Automation::default().evaluate(&rules, &f, "normal", 60).as_deref(), Some(ENDURANCE_ID));
+    assert_eq!(Automation::default().evaluate(&rules, &f, "normal", 60).as_deref(), Some(POWER_SAVING_ID));
     rules[0].enabled = false;
     assert_eq!(Automation::default().evaluate(&rules, &f, "normal", 60).as_deref(), Some(BALANCED_ID));
     rules[1].enabled = false;
@@ -217,39 +218,40 @@ fn config_round_trip_repair_and_version_guard() {
     let path = dir.path().join("config.json");
     assert_eq!(Config::load(&path).unwrap(), Config::default());
     let mut c = Config::default();
-    c.rules.push(rule(Trigger::BatteryBelow(30), ENDURANCE_ID));
+    c.rules.push(rule(Trigger::BatteryBelow(30), POWER_SAVING_ID));
     c.save(&path).unwrap();
     assert_eq!(Config::load(&path).unwrap(), c);
     std::fs::write(&path, r#"{"sample_seconds":1,"default_travel":"ghost"}"#).unwrap();
     let old = Config::load(&path).unwrap();
-    assert_eq!((old.version, old.profiles.len(), old.sample_seconds), (1, 2, 10));
+    assert_eq!((old.version, old.profiles.len(), old.sample_seconds), (1, 1, 10));
     std::fs::write(&path, r#"{"version":99}"#).unwrap();
     assert!(Config::load(&path).is_err());
 }
 
 #[test]
-fn profile_create_duplicate_delete() {
-    let mut c = Config::default();
-    let id = c.add_profile(Profile::balanced()).unwrap();
-    assert_eq!(c.profile(&id).unwrap().name, "Balanced 2");
-    c.default_travel = id.clone();
-    assert!(c.delete_profile(&id));
-    assert_eq!(c.default_travel, BALANCED_ID);
-    assert!(!c.delete_profile(BALANCED_ID));
+fn an_older_configuration_becomes_one_mode_and_keeps_its_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    std::fs::write(&path, r#"{"version":1,"default_travel":"balanced","profiles":[
+        {"id":"balanced","name":"Balanced","settings":{}},
+        {"id":"endurance","name":"Maximum Endurance","settings":{"brightness":{"at_most":70}}},
+        {"id":"custom-1","name":"Mine","settings":{}}],
+        "rules":[{"enabled":true,"trigger":"on_battery","profile":"balanced"}]}"#).unwrap();
+    let c = Config::load(&path).unwrap();
+    assert_eq!(c.profiles.len(), 1);
+    assert_eq!((c.saving().name.as_str(), c.rules[0].profile.as_str()), ("Power Saving", POWER_SAVING_ID));
+    assert_eq!(c.saving().settings, [(SettingId::Brightness, Choice::AtMost(70))].into());
+    assert_eq!((c.display_name("normal"), c.display_name(POWER_SAVING_ID)), ("Normal".into(), "Power Saving".into()));
 }
 
 #[test]
-fn import_export_and_validation() {
-    let p = Profile::endurance();
-    let q = import_profile(&export_profile(&p)).unwrap();
-    assert_eq!(q.settings, p.settings);
-    assert!(import_profile("{}").is_err());
-    let mut bad = p.clone();
-    bad.settings.insert(SettingId::Brightness, Choice::Set(0));
-    assert!(import_profile(&export_profile(&bad)).is_err(), "a black screen is refused");
-    let mut bad = p.clone();
-    bad.settings.insert(SettingId::PowerMode, Choice::Set(9));
-    assert!(bad.validate().is_err());
+fn unsafe_values_and_protected_apps_are_refused() {
+    let p = Profile::power_saving();
+    for (id, v) in [(SettingId::Brightness, 0), (SettingId::PowerMode, 9)] {
+        let mut bad = p.clone();
+        bad.settings.insert(id, Choice::Set(v));
+        assert!(bad.validate().is_err());
+    }
     let mut bad = p;
     bad.efficient_apps.push("MsMpEng.exe".into());
     assert!(bad.validate().is_err());
@@ -259,9 +261,9 @@ fn import_export_and_validation() {
 fn icons_differ_by_mode_and_render_at_all_sizes() {
     use tm_core::icon::*;
     for s in [16, 20, 24, 32, 48, 256] {
-        let all: Vec<_> = [Mark::Normal, Mark::Balanced, Mark::Endurance, Mark::Boost].map(|m| render(s, m, WHITE)).into();
+        let all: Vec<_> = [Mark::Normal, Mark::Saving, Mark::Boost].map(|m| render(s, m, WHITE)).into();
         assert!(all.iter().all(|i| i.len() == (s * s * 4) as usize));
-        for i in 0..4 {
+        for i in 0..3 {
             for j in 0..i {
                 assert_ne!(all[i], all[j]);
             }

@@ -14,7 +14,7 @@ Try these in order. Each is safe to repeat.
 
    It lists each setting and says so plainly if one could not be restored.
 
-The originals are kept in `%LOCALAPPDATA%\TravelMode\data\state.json`, or in the `data` folder of the portable version. Each entry under `journal` has an `original` value. Do not delete this file while a Travel profile is active.
+The originals are kept in `%LOCALAPPDATA%\TravelMode\data\state.json`, or in the `data` folder of the portable version. Each entry under `journal` has an `original` value. Do not delete this file while Power Saving is on.
 
 **A setting stays unresolved** when its device is missing or a policy blocks it. Reconnect the display or adapter, or open the lid, and Travel Mode tries again.
 

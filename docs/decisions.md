@@ -17,14 +17,15 @@ The settings window draws with DirectX 12 and asks for the integrated GPU, so op
 - **Power plan values are edited in the active plan.** On Modern Standby computers Windows ties the power mode to Balanced or plans derived from it, and a second plan would leave the user's own one behind. Every original value is journaled.
 - **Power mode** uses `PowerSetUserConfiguredACPowerMode` and its DC twin, looked up at run time.
 - **Energy Saver** has no documented on/off call. Travel Mode sets the documented automatic battery threshold instead and links to Windows Settings for the rest. That 100% keeps it on at every battery level follows from the documentation but is not stated there.
-- **One value per setting, two power sources.** A profile applies to battery and external power, or to battery only. Portable power mode overrides the second choice.
-- **"At most" is the default for brightness and timeouts**, so a profile never makes a screen brighter or a timeout longer.
+- **One mode.** Version 0.1 offered several profiles. People want it on or off, so there is one editable Power Saving mode.
+- **One value per setting, two power sources.** Power Saving applies to battery and external power, or to battery only. Portable power mode overrides the second choice.
+- **"At most" is the default for brightness and timeouts**, so it never makes a screen brighter or a timeout longer.
 
 ## Restoration
 
 1. Read all originals. 2. Save them with the intended values and flush to disk. 3. Change. 4. Read back. 5. Save the outcome.
 
-If step 2 fails, nothing is changed. After a crash, a current value equal to the intended or applied one is ours and is restored. Any other value is the user's and is kept. Switching between Travel profiles keeps the first originals. While Energy Saver is on, a dimmer screen is not treated as a user change.
+If step 2 fails, nothing is changed. After a crash, a current value equal to the intended or applied one is ours and is restored. Any other value is the user's and is kept. Editing the mode while it is on keeps the first originals. While Energy Saver is on, a dimmer screen is not treated as a user change.
 
 This is best effort across several Windows interfaces, not an atomic transaction. Anything that cannot be restored stays in the journal, is shown, and is retried at start, after sleep and when displays change.
 
@@ -50,12 +51,12 @@ Automatically, on every push, on Windows Server and Windows 11 virtual machines:
 - Reading, changing, verifying and restoring power mode and plan values, cross-checked with `powercfg`
 - Keeping a change made with another tool
 - Efficiency mode on a real process, including after it ends
-- Killing the tray while a profile is active, then restoring
+- Killing the tray while Power Saving is on, then restoring
 - Installing, upgrading and uninstalling without administrator prompts
 - Idle processor use and memory of the tray
 
 With a simulated laptop: a crash before every single write, denied, unsupported and silently ignored changes, missing devices, damaged files, battery arithmetic and rules.
 
-On one physical Windows 11 laptop: reading every supported setting, and applying and restoring the Balanced profile, including brightness and power mode, with `tests/trial.ps1`.
+On one physical Windows 11 laptop: reading every supported setting, and and, with version 0.1, changing and restoring power mode, screen timeout and brightness.
 
-**Not verified:** changing the refresh rate or radios, Maximum Endurance and Energy Saver, battery drain readings and runtime, Modern Standby, GPU figures on a hybrid laptop, coexistence with Dell Optimizer, whether processor preferences take effect while a power mode other than Balanced is chosen, and **any energy saving**. The default profiles are starting points, not measured optima. [Testing](testing.md) covers how to settle these.
+**Not verified:** changing the refresh rate or radios, Energy Saver and the processor preferences, battery drain readings and runtime, Modern Standby, GPU figures on a hybrid laptop, coexistence with Dell Optimizer, whether processor preferences take effect while a power mode other than Balanced is chosen, and **any energy saving**. The default settings are a starting point, not a measured optimum. [Testing](testing.md) covers how to settle these.

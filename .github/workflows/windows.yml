@@ -54,3 +54,20 @@ jobs:
           path: |
             dist
             target/smoke
+  battery-script:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [wmi, fallback, plugged, charger-midway, low]
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: travel-mode-windows-latest
+          path: got
+      - name: Battery comparison with a simulated battery
+        shell: powershell # 5.1, as on people's computers
+        run: ./tests/battery-test.check.ps1 ${{ matrix.case }}

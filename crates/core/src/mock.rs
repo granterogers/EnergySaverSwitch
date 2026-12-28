@@ -116,3 +116,18 @@ impl Backend for Mock {
         self.apps.borrow().iter().filter(|(n, _)| n.eq_ignore_ascii_case(exe)).map(|(_, t)| t.clone()).collect()
     }
 }
+
+/// A second profile. The app offers one mode, but editing it while it is on is
+/// the same operation as switching between two, so tests need both.
+pub const BALANCED_ID: &str = "balanced";
+pub fn balanced() -> crate::Profile {
+    use crate::Choice::*;
+    use SettingId::*;
+    crate::Profile {
+        id: BALANCED_ID.into(),
+        name: "Balanced".into(),
+        settings: [(PowerMode, Set(0)), (Brightness, AtMost(60)), (DisplayTimeout, AtMost(180))].into(),
+        external_power: true,
+        efficient_apps: vec![],
+    }
+}

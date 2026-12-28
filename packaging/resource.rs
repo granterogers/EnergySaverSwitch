@@ -9,7 +9,7 @@ fn ico() -> Vec<u8> {
     let mut offset = 6 + 16 * sizes.len() as u32;
     for s in sizes {
         // A light tile keeps the dark outline visible on any background.
-        let art = render(s, Mark::Endurance, DARK);
+        let art = render(s, Mark::Saving, DARK);
         let mask = (s.div_ceil(32) * 4 * s) as usize;
         let mut img = Vec::new();
         for v in [40, s, s * 2] {

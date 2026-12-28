@@ -20,7 +20,7 @@ use widgets::Icon;
 
 pub const PAGES: &[(Icon, &str, &str)] = &[
     (Icon::Overview, "Overview", "overview"),
-    (Icon::Profiles, "Profiles", "profiles"),
+    (Icon::Profiles, "Power Saving", "saving"),
     (Icon::Processor, "Processor", "processor"),
     (Icon::Graphics, "Graphics", "graphics"),
     (Icon::Display, "Display", "display"),
@@ -69,7 +69,6 @@ pub struct App {
     /// Set when the file could not be read. Nothing is saved until resolved.
     pub config_error: Option<String>,
     pub page: Icon,
-    pub editing: String,
     pub live: Live,
     pub loaded: bool,
     pub capabilities: HashMap<SettingId, Capability>,
@@ -79,7 +78,6 @@ pub struct App {
     pub gpu_busy: bool,
     pub notice: Option<(String, bool)>,
     pub autostart: bool,
-    pub confirm_delete: Option<String>,
     pub app_entry: String,
     dirty: bool,
     last_ask: Instant,
@@ -138,7 +136,6 @@ impl App {
         let (p, ctx) = (paths.clone(), cc.egui_ctx.clone());
         std::thread::spawn(move || worker(p, ctx, asks, tx));
         let app = App {
-            editing: config.default_travel.clone(),
             paths,
             config,
             config_error,
@@ -152,7 +149,6 @@ impl App {
             gpu_busy: false,
             notice: None,
             autostart: tm_win::autostart_enabled(),
-            confirm_delete: None,
             app_entry: String::new(),
             dirty: false,
             last_ask: Instant::now(),
@@ -232,7 +228,6 @@ impl App {
                 if r.clicked() {
                     self.page = *ic;
                     self.notice = None;
-                    self.confirm_delete = None;
                 }
                 let fill = if selected { p.control } else if r.hovered() || r.has_focus() { p.hover.gamma_multiply(0.5) } else { Color32::TRANSPARENT };
                 ui.painter().rect_filled(rect, 7.0, fill);
@@ -307,7 +302,7 @@ impl App {
 fn main() -> eframe::Result {
     let arg = std::env::args().nth(1).unwrap_or_default();
     let page = PAGES.iter().find(|p| p.2 == arg).map_or(Icon::Overview, |p| p.0);
-    let icon = egui::IconData { rgba: tm_core::icon::render(64, tm_core::icon::Mark::Endurance, tm_core::icon::DARK), width: 64, height: 64 };
+    let icon = egui::IconData { rgba: tm_core::icon::render(64, tm_core::icon::Mark::Saving, tm_core::icon::DARK), width: 64, height: 64 };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1080.0, 740.0]).with_min_inner_size([820.0, 520.0]).with_icon(icon),
         centered: true,

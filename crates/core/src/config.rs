@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 pub const CONFIG_VERSION: u32 = 1;
 pub const NORMAL_ID: &str = "normal";
-pub const BALANCED_ID: &str = "balanced";
-pub const ENDURANCE_ID: &str = "endurance";
+/// Stored in state files since 0.1, so it keeps its first name.
+pub const POWER_SAVING_ID: &str = "endurance";
 
 /// What a profile does with a setting. A setting that is absent from the
 /// profile is "leave unchanged" and is never read, written or journaled.
@@ -62,28 +62,13 @@ fn yes() -> bool {
 }
 
 impl Profile {
-    pub fn is_built_in(&self) -> bool {
-        self.id == BALANCED_ID || self.id == ENDURANCE_ID
-    }
-
-    pub fn balanced() -> Self {
+    /// The one mode people switch on. Everything in it can be edited.
+    pub fn power_saving() -> Self {
         use Choice::*;
         use SettingId::*;
         Profile {
-            id: BALANCED_ID.into(),
-            name: "Balanced".into(),
-            settings: [(PowerMode, Set(0)), (Brightness, AtMost(60)), (DisplayTimeout, AtMost(180))].into(),
-            external_power: true,
-            efficient_apps: vec![],
-        }
-    }
-
-    pub fn endurance() -> Self {
-        use Choice::*;
-        use SettingId::*;
-        Profile {
-            id: ENDURANCE_ID.into(),
-            name: "Maximum Endurance".into(),
+            id: POWER_SAVING_ID.into(),
+            name: "Power Saving".into(),
             settings: [
                 (PowerMode, Set(0)),
                 (Brightness, AtMost(45)), // Energy Saver dims this by a further 30%
@@ -127,8 +112,8 @@ impl Profile {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LeftClick {
-    #[default]
     Menu,
+    #[default]
     Toggle,
     Settings,
 }
@@ -168,8 +153,6 @@ impl PowerBank {
 pub struct Config {
     pub version: u32,
     pub profiles: Vec<Profile>,
-    /// Used by left-click toggle until a Travel profile has been used.
-    pub default_travel: String,
     pub rules: Vec<Rule>,
     pub left_click: LeftClick,
     pub theme: Theme,
@@ -190,10 +173,9 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             version: CONFIG_VERSION,
-            profiles: vec![Profile::balanced(), Profile::endurance()],
-            default_travel: BALANCED_ID.into(),
+            profiles: vec![Profile::power_saving()],
             rules: vec![],
-            left_click: LeftClick::Menu,
+            left_click: LeftClick::Toggle,
             theme: Theme::System,
             notify_on_switch: true,
             restore_on_exit: true,
@@ -232,87 +214,41 @@ impl Config {
 
     /// Keeps hand-edited files from producing an unusable app.
     fn repair(&mut self) {
-        let mut seen = std::collections::HashSet::new();
-        self.profiles.retain(|p| p.validate().is_ok() && seen.insert(p.id.clone()));
-        for built_in in [Profile::endurance(), Profile::balanced()] {
-            if !seen.contains(&built_in.id) {
-                self.profiles.insert(0, built_in);
-            }
+        // Version 0.1 had several profiles. Power Saving is the one that stays,
+        // with any edits made to it.
+        self.profiles.retain(|p| p.id == POWER_SAVING_ID && p.validate().is_ok());
+        self.profiles.truncate(1);
+        if self.profiles.is_empty() {
+            self.profiles.push(Profile::power_saving());
+        }
+        self.profiles[0].name = Profile::power_saving().name;
+        for r in self.rules.iter_mut().filter(|r| r.profile != NORMAL_ID) {
+            r.profile = POWER_SAVING_ID.into();
         }
         self.sample_seconds = self.sample_seconds.clamp(10, 600);
         self.reserve_percent = self.reserve_percent.min(50);
         self.rule_cooldown_seconds = self.rule_cooldown_seconds.clamp(10, 3600);
-        if self.profile(&self.default_travel).is_none() {
-            self.default_travel = BALANCED_ID.into();
-        }
     }
 
     pub fn profile(&self, id: &str) -> Option<&Profile> {
         self.profiles.iter().find(|p| p.id == id)
     }
 
+    /// The settings of the Power Saving mode.
+    pub fn saving(&self) -> &Profile {
+        self.profile(POWER_SAVING_ID).unwrap_or(&self.profiles[0])
+    }
+    pub fn saving_mut(&mut self) -> &mut Profile {
+        let i = self.profiles.iter().position(|p| p.id == POWER_SAVING_ID).unwrap_or(0);
+        &mut self.profiles[i]
+    }
+
     pub fn display_name(&self, id: &str) -> String {
         if id == NORMAL_ID {
-            return "Normal Mode".into();
+            return "Normal".into();
         }
-        self.profile(id).map_or_else(
-            || "Travel Mode".into(),
-            |p| if p.is_built_in() { format!("Travel Mode — {}", p.name) } else { p.name.clone() },
-        )
+        self.profile(id).map_or_else(|| "Travel Mode".into(), |p| p.name.clone())
     }
-
-    /// Adds a profile under a fresh identifier and name; returns the identifier.
-    pub fn add_profile(&mut self, mut p: Profile) -> Result<String, String> {
-        let n = (1..).find(|n| self.profile(&format!("custom-{n}")).is_none()).unwrap();
-        p.id = format!("custom-{n}");
-        let base = p.name.trim().to_string();
-        let mut k = 1;
-        while self.profiles.iter().any(|q| q.name == p.name) {
-            k += 1;
-            p.name = format!("{} {k}", base.chars().take(36).collect::<String>());
-        }
-        p.validate()?;
-        let id = p.id.clone();
-        self.profiles.push(p);
-        Ok(id)
-    }
-
-    pub fn delete_profile(&mut self, id: &str) -> bool {
-        let before = self.profiles.len();
-        self.profiles.retain(|p| p.id != id || p.is_built_in());
-        let removed = self.profiles.len() < before;
-        if removed {
-            self.rules.retain(|r| r.profile != id);
-            if self.default_travel == id {
-                self.default_travel = BALANCED_ID.into();
-            }
-        }
-        removed
-    }
-}
-
-/// The shareable part of a profile. Holds no machine or personal data beyond
-/// the app names the user typed.
-#[derive(Serialize, Deserialize)]
-struct Exported {
-    travel_mode_profile: u32,
-    profile: Profile,
-}
-
-pub fn export_profile(p: &Profile) -> String {
-    serde_json::to_string_pretty(&Exported { travel_mode_profile: CONFIG_VERSION, profile: p.clone() })
-        .expect("profiles serialise")
-}
-
-pub fn import_profile(text: &str) -> Result<Profile, String> {
-    let e: Exported = serde_json::from_str(text).map_err(|_| "This is not a Travel Mode profile.")?;
-    if e.travel_mode_profile > CONFIG_VERSION {
-        return Err("This profile needs a newer version of Travel Mode.".into());
-    }
-    let mut p = e.profile;
-    p.id = "imported".into();
-    p.validate()?;
-    Ok(p)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

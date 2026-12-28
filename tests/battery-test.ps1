@@ -1,10 +1,11 @@
 & {
-  $folder = "$env:USERPROFILE\Downloads\Travel Mode"
+  $folder = "$env:LOCALAPPDATA\Programs\Travel Mode"
   $app = "$folder\travelmode.exe"
   $settle = 120; $measure = 300; $every = 5
-  $order = "Normal", "Balanced", "Balanced", "Normal", "Normal", "Balanced", "Balanced", "Normal"
+  $order = "Normal", "Saving", "Saving", "Normal", "Normal", "Saving", "Saving", "Normal"
 
-  if (-not (Test-Path $app)) { Write-Host "Travel Mode was not found in $folder. Nothing was changed."; return }
+  if (-not (Test-Path $app)) { Write-Host "Travel Mode is not installed yet. Run TravelMode-0.2.0-setup.exe first. Nothing was changed."; return }
+  if (-not ((& $app --help) -match "--on")) { Write-Host "This needs Travel Mode 0.2.0. Run TravelMode-0.2.0-setup.exe first. Nothing was changed."; return }
   if ("$($ExecutionContext.SessionState.LanguageMode)" -ne "FullLanguage") { Write-Host "This computer restricts PowerShell, so the test cannot run. Nothing was changed."; return }
 
   function Read-Battery {
@@ -17,13 +18,14 @@
           Percent = 100 * ($b | Measure-Object RemainingCapacity -Sum).Sum / $full; Full = $full / 1000 }
       }
     } catch { }
+    # Otherwise ask Travel Mode itself
     $t = (& $app --status) -join " "
-    $get = { param($n) if ($t -match "$n\: Some\(\s*(-?\w+)") { $Matches[1] } }
-    [pscustomobject]@{ Plugged = (& $get "on_external_power") -ne "false"; Watts = -[double](& $get "rate_mw") / 1000
-      Percent = [double](& $get "percent"); Full = [double](& $get "full_mwh") / 1000 }
+    $get = { param($p) if ($t -match $p) { [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture) } }
+    [pscustomobject]@{ Plugged = $t -notmatch "External power: no"; Watts = -(& $get "Power now: ([+-][\d.]+) W")
+      Percent = & $get "Battery level: (\d+)%"; Full = & $get "Wh of ([\d.]+) Wh" }
   }
   $settings = { & $app --status | Where-Object { $_ -match '^\S.*\s{2,}\S' } }
-  $switch = { param($n) if ($n -eq "Normal") { & $app --restore | Out-Null } else { & $app --apply balanced | Out-Null } }
+  $switch = { param($n) if ($n -eq "Normal") { & $app --restore | Out-Null } else { & $app --on | Out-Null } }
 
   $b = Read-Battery
   if ($b.Plugged) { Write-Host "Unplug the charger, then paste this again. Nothing was changed."; return }
@@ -46,7 +48,7 @@
       & $switch $mode; Start-Sleep 6
       $set = @(& $settings)
       $changed = @(Compare-Object $start $set).Count -gt 0
-      if ($changed -ne ($mode -eq "Balanced")) { $stopped = "$mode did not take effect in part $n"; break }
+      if ($changed -ne ($mode -eq "Saving")) { $stopped = "the $mode mode did not take effect in part $n"; break }
       $watts = @(); $clock = [Diagnostics.Stopwatch]::StartNew(); $tick = 0
       while ($clock.Elapsed.TotalSeconds -lt $settle + $measure) {
         [void]$sha.ComputeHash($data) # the same small task in every part
@@ -60,7 +62,8 @@
       }
       if ($stopped) { break }
       if ($watts.Count -lt 5) { $stopped = "the battery did not report its power use"; break }
-      if (@(Compare-Object $set @(& $settings)).Count) { $notes += "Part ${n}: something else changed a setting during the test." }
+      $dimmed = { $_ -notmatch "^Brightness" } # Energy Saver dims the screen by itself
+      if (@(Compare-Object @($set | Where-Object $dimmed) @(& $settings | Where-Object $dimmed)).Count) { $notes += "Part ${n}: something else changed a setting during the test." }
       if (Get-Process LogonUI -ErrorAction SilentlyContinue) { $notes += "Part ${n}: the laptop was locked." }
       $r = [pscustomobject]@{ Part = $n; Mode = $mode; Watts = ($watts | Measure-Object -Average).Average; Percent = $b.Percent }
       $results += $r
@@ -78,16 +81,16 @@
     $notes
     if ($stopped) { "STOPPED EARLY: $stopped." }
     $a = @($results | Where-Object Mode -eq "Normal" | ForEach-Object Watts)
-    $c = @($results | Where-Object Mode -eq "Balanced" | ForEach-Object Watts)
+    $c = @($results | Where-Object Mode -eq "Saving" | ForEach-Object Watts)
     if (-not $stopped -and $a.Count -ge 2 -and $c.Count -ge 2) {
       $var = { param($x) $m = ($x | Measure-Object -Average).Average; ($x | ForEach-Object { ($_ - $m) * ($_ - $m) } | Measure-Object -Sum).Sum / ($x.Count - 1) / $x.Count }
       $ma = ($a | Measure-Object -Average).Average; $mc = ($c | Measure-Object -Average).Average
       $error95 = 2.45 * [math]::Sqrt((& $var $a) + (& $var $c)); $d = $ma - $mc
       "Normal:   {0:N1} W, a full battery lasts about {1:N1} hours" -f $ma, ($b.Full / $ma)
-      "Balanced: {0:N1} W, a full battery lasts about {1:N1} hours" -f $mc, ($b.Full / $mc)
+      "Saving:   {0:N1} W, a full battery lasts about {1:N1} hours" -f $mc, ($b.Full / $mc)
       "Difference: {0:N1} W, give or take {1:N1} W ({2:N0}%)" -f $d, $error95, (100 * $d / $ma)
-      if ($d -gt $error95) { "RESULT: Balanced used less power." }
-      elseif (-$d -gt $error95) { "RESULT: Balanced used MORE power." }
+      if ($d -gt $error95) { "RESULT: Power Saving used less power." }
+      elseif (-$d -gt $error95) { "RESULT: Power Saving used MORE power." }
       else { "RESULT: no clear difference." }
     }
     if (@(Compare-Object $start @(& $settings)).Count) { "WARNING: some settings differ from the start." } else { "Settings are back to how they were." }

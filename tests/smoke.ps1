@@ -23,7 +23,7 @@ Check "tray starts" (WaitFor { $tray.Refresh(); $tray.WaitForInputIdle(100) })
 "Startup: $($sw.ElapsedMilliseconds) ms"
 Start-Sleep 2
 
-Check "command reaches tray" ((Invoke-App --apply endurance) -eq 0)
+Check "command reaches tray" ((Invoke-App --on) -eq 0)
 Check "profile active" (WaitFor { (Test-Path $state) -and (State).active -eq "endurance" -and -not ((State).journal | Where-Object status -ne "applied") })
 Check "plan changed" ((Plan) -ne $before)
 
@@ -48,7 +48,7 @@ Check "working set under 30 MB" ($tray.WorkingSet64 -lt 30MB)
 
 # Restoring without any running tray, then uninstalling
 Stop-Process $tray -Force; Start-Sleep 1
-Check "apply without a tray" ((Invoke-App --apply balanced) -eq 0)
+Check "apply without a tray" ((Invoke-App --on) -eq 0)
 Check "uninstall restores" ((Invoke-App --uninstall) -eq 0)
 Check "plan identical after uninstall" ((Plan) -eq $before)
 
@@ -74,11 +74,11 @@ $h = [Tm.Win]::FindWindowW("TravelMode.Tray.Window", [NullString]::Value)
 [void][Tm.Win]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x7B); Start-Sleep 2
 Shot "menu"
 # Keys go straight to the menu's thread: a scripted open does not get the
-# keyboard focus that a real click grants. Down x4 passes the battery line.
-foreach ($key in 0x28, 0x28, 0x28, 0x28, 0x0D) {
+# keyboard focus that a real click grants. Down x3 passes the battery line.
+foreach ($key in 0x28, 0x28, 0x28, 0x0D) {
   [void][Tm.Win]::PostMessageW($h, 0x100, [IntPtr]$key, [IntPtr]1); Start-Sleep -Milliseconds 200
 }
-Check "tray menu switches profile" (WaitFor { (State).active -eq "endurance" })
+Check "tray menu switches Power Saving on" (WaitFor { (State).active -eq "endurance" })
 Start-Sleep 2; Shot "notification"
 
 $ui = Start-Process "$bin\travelmode-settings.exe" -PassThru

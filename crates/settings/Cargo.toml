@@ -19,7 +19,6 @@ tm-win.workspace = true
 # integrated GPU, so opening settings does not wake the dedicated one.
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "wgpu_no_default_features"] }
 wgpu = { version = "30", default-features = false, features = ["dx12"] }
-rfd = { version = "0.15", default-features = false }
 
 [target.'cfg(not(windows))'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "glow", "x11"] }

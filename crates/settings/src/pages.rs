@@ -9,7 +9,7 @@ use tm_core::command::Command;
 use tm_core::config::*;
 use tm_core::engine::{Outcome, Status};
 use tm_core::rules::{Rule, Trigger};
-use tm_core::{Scope, SettingId};
+use tm_core::Scope;
 
 type Options<T> = Vec<(T, String)>;
 
@@ -35,7 +35,7 @@ impl App {
     pub fn show_page(&mut self, ui: &mut Ui) {
         match self.page {
             Icon::Overview => self.overview(ui),
-            Icon::Profiles => self.profiles(ui),
+            Icon::Profiles => self.saving(ui),
             Icon::Processor => self.category(ui, Category::Processor),
             Icon::Graphics => self.graphics(ui),
             Icon::Display => self.category(ui, Category::Display),
@@ -68,7 +68,7 @@ impl App {
         }
         if self.loaded && !self.live.tray {
             card(ui, |ui| {
-                row(ui, "Travel Mode is not running", "Start the tray icon to switch profiles and see live figures.", |ui| {
+                row(ui, "Travel Mode is not running", "Start the tray icon to switch Power Saving on and see live figures.", |ui| {
                     if primary(ui, "Start Travel Mode").clicked() {
                         tm_win::start_tray();
                     }
@@ -141,16 +141,15 @@ impl App {
             });
         }
         ui.add_space(6.0);
-        title(ui, "Switch profile");
-        let mut options = vec![(NORMAL_ID.to_string(), "Normal Mode".to_string(), "Your own settings".to_string())];
-        for p in &self.config.profiles {
-            let n = p.settings.len() + p.efficient_apps.len();
-            options.push((p.id.clone(), p.name.clone(), format!("{n} change{}", if n == 1 { "" } else { "s" })));
-        }
-        let width = ((ui.available_width() - 20.0) / 3.0).max(180.0);
+        let n = self.config.saving().settings.len() + self.config.saving().efficient_apps.len();
+        let options = [
+            (NORMAL_ID.to_string(), "Normal", "Your own settings".to_string()),
+            (POWER_SAVING_ID.to_string(), "Power Saving", format!("{n} setting{} changed", if n == 1 { "" } else { "s" })),
+        ];
+        let width = ((ui.available_width() - 10.0) / 2.0).max(180.0);
         ui.horizontal_wrapped(|ui| {
             for (id, label, sub) in options {
-                if self.tile(ui, width, &label, &sub, !boosting && state.active == id) {
+                if self.tile(ui, width, label, &sub, !boosting && state.active == id) {
                     self.live.state.active = id.clone(); // confirmed by the next reading
                     self.live.state.boost = None;
                     self.send(Command::Activate(id));
@@ -159,14 +158,21 @@ impl App {
         });
         ui.add_space(8.0);
         card(ui, |ui| {
+            row(ui, "Choose what Power Saving changes", "Brightness, screen, processor and more. Each can also be left alone.", |ui| {
+                if ui.button("Change settings").clicked() {
+                    self.page = Icon::Profiles;
+                }
+            });
+        });
+        card(ui, |ui| {
             if boosting {
-                row(ui, "Performance boost is on", "Your original settings are back for now. The profile returns when the boost ends.", |ui| {
+                row(ui, "Performance boost is on", "Your original settings are back for now. Power Saving returns when the boost ends.", |ui| {
                     if ui.button("End boost").clicked() {
                         self.send(Command::EndBoost);
                     }
                 });
             } else {
-                row(ui, "Performance boost", "Bring back your original settings for a while, then return to the current profile.", |ui| {
+                row(ui, "Performance boost", "Bring back your original settings for a while, then return to Power Saving.", |ui| {
                     ui.add_enabled_ui(state.active != NORMAL_ID, |ui| {
                         egui::ComboBox::from_id_salt("boost").selected_text("Boost for…").show_ui(ui, |ui| {
                             for (m, t) in [(5, "5 minutes"), (15, "15 minutes"), (30, "30 minutes"), (60, "1 hour"), (0, "Until I end it")] {
@@ -234,33 +240,18 @@ impl App {
         r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
 
-    fn index(&self) -> usize {
-        self.config.profiles.iter().position(|p| p.id == self.editing).unwrap_or(0)
-    }
-
-    fn profile_options(&self, normal: bool) -> Options<String> {
-        let mut v: Options<String> = self.config.profiles.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
-        if normal {
-            v.insert(0, (NORMAL_ID.into(), "Normal Mode".into()));
-        }
-        v
-    }
-
-    fn picker(&mut self, ui: &mut Ui) {
-        let options = self.profile_options(false);
-        ui.horizontal(|ui| {
-            let c = palette(ui).muted;
-            ui.label(RichText::new("Settings for profile").color(c));
-            choose(ui, "editing", &mut self.editing, &options);
-            if self.live.state.active == self.editing {
-                warn(ui, "Active now");
-            }
+    /// Reminds people that a page edits the mode, not Windows right now.
+    fn note(&mut self, ui: &mut Ui) {
+        help(ui, if self.live.state.active == POWER_SAVING_ID {
+            "Power Saving is on, so changes here take effect straight away."
+        } else {
+            "These apply only while Power Saving is on."
         });
         ui.add_space(6.0);
     }
 
     fn category(&mut self, ui: &mut Ui, category: Category) {
-        self.picker(ui);
+        self.note(ui);
         for d in CATALOG.iter().filter(|d| d.category == category && d.kind != Kind::Internal) {
             card(ui, |ui| self.setting(ui, d));
         }
@@ -284,8 +275,7 @@ impl App {
             Some(Capability::Unavailable(e)) => Some(e.to_string()),
             _ => None,
         };
-        let i = self.index();
-        let old = self.config.profiles[i].settings.get(&d.id).copied();
+        let old = self.config.saving().settings.get(&d.id).copied();
         let rates = self.rates.clone();
         // An unavailable setting can still be cleared, but not newly chosen.
         let usable = problem.is_none() || old.is_some();
@@ -294,118 +284,54 @@ impl App {
         });
         if new != old {
             match new {
-                Some(c) => self.config.profiles[i].settings.insert(d.id, c),
-                None => self.config.profiles[i].settings.remove(&d.id),
+                Some(c) => self.config.saving_mut().settings.insert(d.id, c),
+                None => self.config.saving_mut().settings.remove(&d.id),
             };
             self.touch();
         }
     }
 
-    fn profiles(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            if primary(ui, "New profile").clicked() {
-                let p = Profile { id: String::new(), name: "New profile".into(), settings: Default::default(), external_power: true, efficient_apps: vec![] };
-                self.add(p);
+    /// Everything the mode does, in one place.
+    fn saving(&mut self, ui: &mut Ui) {
+        self.note(ui);
+        let usual = Profile::power_saving();
+        for d in CATALOG.iter().filter(|d| d.kind != Kind::Internal) {
+            if usual.settings.contains_key(&d.id) || self.config.saving().settings.contains_key(&d.id) {
+                card(ui, |ui| self.setting(ui, d));
             }
-            #[cfg(windows)]
-            if ui.button("Import…").clicked() {
-                self.import();
-            }
-        });
-        ui.add_space(8.0);
-        for i in 0..self.config.profiles.len() {
-            let Some(p) = self.config.profiles.get(i).cloned() else { break };
-            card(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if p.is_built_in() {
-                        title(ui, &p.name);
-                    } else {
-                        let mut n = p.name.clone();
-                        let r = ui.add(egui::TextEdit::singleline(&mut n).char_limit(40).font(theme::bold(16.0)).desired_width(240.0).margin(Margin::symmetric(8, 6)));
-                        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Profile name"));
-                        if r.changed() && !n.trim().is_empty() {
-                            self.config.profiles[i].name = n;
-                            self.touch();
-                        }
-                    }
-                    if self.live.state.active == p.id {
-                        warn(ui, "Active now");
-                    }
-                    if self.config.default_travel == p.id {
-                        help(ui, "Default");
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if !p.is_built_in() {
-                            let asking = self.confirm_delete.as_deref() == Some(&p.id);
-                            if ui.button(if asking { "Confirm delete" } else { "Delete" }).clicked() {
-                                if asking {
-                                    self.config.delete_profile(&p.id);
-                                    self.confirm_delete = None;
-                                    self.save_now();
-                                } else {
-                                    self.confirm_delete = Some(p.id.clone());
-                                }
-                            }
-                        }
-                        #[cfg(windows)]
-                        if ui.button("Export…").clicked() {
-                            self.export(&p);
-                        }
-                        if ui.button("Duplicate").clicked() {
-                            self.add(p.clone());
-                        }
-                        if ui.button("Edit").clicked() {
-                            self.editing = p.id.clone();
-                            self.page = Icon::Display;
-                        }
-                    });
-                });
-                let list: Vec<String> = CATALOG.iter().filter_map(|d| p.settings.get(&d.id).map(|c| format!("{}: {}", d.name, describe(d.id, *c)))).collect();
-                if list.is_empty() && p.efficient_apps.is_empty() {
-                    help(ui, "Changes nothing yet. Choose Edit to add settings.");
+        }
+        self.external_row(ui);
+        let apps = self.config.saving().efficient_apps.join(", ");
+        if !apps.is_empty() {
+            card(ui, |ui| row(ui, "Efficiency mode", &format!("Runs these apps at lower speed: {apps}."), |ui| {
+                if ui.button("Change").clicked() {
+                    self.page = Icon::Apps;
                 }
-                for l in &list {
-                    help(ui, l);
-                }
-                if !p.efficient_apps.is_empty() {
-                    help(ui, &format!("Efficiency mode for {}", p.efficient_apps.join(", ")));
-                }
-            });
+            }));
         }
         card(ui, |ui| {
-            let options = self.profile_options(false);
-            let changed = row(ui, "Default Travel profile", "Used when you toggle Travel Mode before having chosen a profile.", |ui| choose(ui, "default", &mut self.config.default_travel, &options));
-            if changed {
-                self.touch();
-            }
+            title(ui, "Watching films");
+            help(ui, "The screen stays on while a film plays, because video players ask Windows for that. If the picture is too dark, turn the brightness up with your keyboard. Travel Mode will not turn it down again until you next switch Power Saving on.");
         });
-    }
-
-    fn add(&mut self, p: Profile) {
-        match self.config.add_profile(p) {
-            Ok(id) => {
-                self.editing = id;
+        card(ui, |ui| {
+            let reset = row(ui, "Go back to the recommended settings", "Replaces everything on this page.", |ui| {
+                ui.add_enabled_ui(*self.config.saving() != usual, |ui| ui.button("Reset").clicked()).inner
+            });
+            if reset {
+                *self.config.saving_mut() = usual.clone();
                 self.save_now();
             }
-            Err(e) => self.notice = Some((e, true)),
-        }
+        });
+        help(ui, "The other pages hold more settings you can add.");
     }
 
-    #[cfg(windows)]
-    fn import(&mut self) {
-        let Some(path) = rfd::FileDialog::new().add_filter("Travel Mode profile", &["json"]).pick_file() else { return };
-        let small = std::fs::metadata(&path).is_ok_and(|m| m.len() < 1 << 20);
-        match std::fs::read_to_string(path).ok().filter(|_| small).ok_or("The file could not be read.".into()).and_then(|t| import_profile(&t)) {
-            Ok(p) => self.add(p),
-            Err(e) => self.notice = Some((e, true)),
-        }
-    }
-    #[cfg(windows)]
-    fn export(&mut self, p: &Profile) {
-        let Some(path) = rfd::FileDialog::new().add_filter("Travel Mode profile", &["json"]).set_file_name("Travel Mode profile.json").save_file() else { return };
-        self.notice = Some(match std::fs::write(path, export_profile(p)) {
-            Ok(()) => ("Profile exported.".into(), false),
-            Err(e) => (format!("The profile could not be exported. {e}"), true),
+    fn external_row(&mut self, ui: &mut Ui) {
+        card(ui, |ui| {
+            let mut on = self.config.saving().external_power;
+            if toggle_row(ui, "Also save power when plugged in", "Windows keeps separate settings for battery and external power. When this is off, the plugged-in ones stay as they are unless portable power mode is on.", &mut on) {
+                self.config.saving_mut().external_power = on;
+                self.touch();
+            }
         });
     }
 
@@ -447,14 +373,13 @@ impl App {
     }
 
     fn background(&mut self, ui: &mut Ui) {
-        self.picker(ui);
-        let i = self.index();
+        self.note(ui);
         card(ui, |ui| {
             title(ui, "Efficiency mode");
-            help(ui, "While this profile is active, Windows runs these apps on efficient cores and at lower speeds. They keep working. Suits sync tools, launchers and updaters, but not apps you are waiting on.");
+            help(ui, "While Power Saving is on, Windows runs these apps on efficient cores and at lower speeds. They keep working. Suits sync tools, launchers and updaters, but not apps you are waiting on.");
             ui.add_space(6.0);
             let mut remove = None;
-            for (n, a) in self.config.profiles[i].efficient_apps.iter().enumerate() {
+            for (n, a) in self.config.saving().efficient_apps.iter().enumerate() {
                 ui.horizontal(|ui| {
                     name(ui, a);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -465,11 +390,11 @@ impl App {
                 });
             }
             if let Some(n) = remove {
-                self.config.profiles[i].efficient_apps.remove(n);
+                self.config.saving_mut().efficient_apps.remove(n);
                 self.touch();
             }
             if let Some(a) = self.app_input(ui, "eco") {
-                let list = &mut self.config.profiles[i].efficient_apps;
+                let list = &mut self.config.saving_mut().efficient_apps;
                 if !list.iter().any(|x| x.eq_ignore_ascii_case(&a)) {
                     list.push(a);
                     self.touch();
@@ -538,15 +463,8 @@ impl App {
             ui.add_space(8.0);
             self.portable_row(ui);
         });
-        self.picker(ui);
-        let i = self.index();
-        card(ui, |ui| {
-            let mut on = self.config.profiles[i].external_power;
-            if toggle_row(ui, "Also apply when plugged in", "Windows keeps separate settings for battery and external power. When this is off, the plugged-in ones stay as they are unless portable power mode is on.", &mut on) {
-                self.config.profiles[i].external_power = on;
-                self.touch();
-            }
-        });
+        self.note(ui);
+        self.external_row(ui);
         for d in CATALOG.iter().filter(|d| d.category == Category::Power) {
             card(ui, |ui| self.setting(ui, d));
         }
@@ -608,11 +526,11 @@ impl App {
 
     fn monitoring(&mut self, ui: &mut Ui) {
         card(ui, |ui| {
-            title(ui, "Average use by profile");
-            help(ui, "Measured on battery. A figure appears after 30 minutes in a profile. Workload, screen content, network and temperature all affect it, so compare similar days.");
+            title(ui, "Average use");
+            help(ui, "Measured on battery. A figure appears after 30 minutes in each mode. Workload, screen content, network and temperature all affect it, so compare similar days.");
             ui.add_space(4.0);
             let mut rows: Vec<(String, String)> = vec![];
-            for (id, label) in self.profile_options(true) {
+            for (id, label) in [(NORMAL_ID.to_string(), "Normal".to_string()), (POWER_SAVING_ID.to_string(), "Power Saving".to_string())] {
                 let v = match self.live.usage.profiles.get(&id) {
                     Some(o) => match o.average_w() {
                         Some(w) => format!("{w:.1} W over {}", duration_label((o.seconds / 60.0) as u32)),
@@ -647,7 +565,7 @@ impl App {
     }
 
     fn automation(&mut self, ui: &mut Ui) {
-        help(ui, "Rules switch profiles for you. The first matching rule wins. When none matches any more, the earlier profile returns. A profile you choose yourself stays until something changes.");
+        help(ui, "Rules switch Power Saving on or off for you. The first matching rule wins. When none matches any more, the earlier mode returns. A mode you choose yourself stays until something changes.");
         ui.add_space(6.0);
         let mut paused = self.live.state.automation_paused;
         card(ui, |ui| {
@@ -656,7 +574,7 @@ impl App {
                 self.send(Command::PauseAutomation(paused));
             }
         });
-        let profiles = self.profile_options(true);
+        let profiles = [(NORMAL_ID.to_string(), "Normal".to_string()), (POWER_SAVING_ID.to_string(), "Power Saving".to_string())];
         let (mut remove, mut up, mut changed) = (None, None, false);
         for (n, r) in self.config.rules.iter_mut().enumerate() {
             card(ui, |ui| {
@@ -689,7 +607,7 @@ impl App {
         }
         if primary(ui, "Add rule").clicked() {
             // Added switched off so that nothing happens while it is edited.
-            self.config.rules.push(Rule { enabled: false, trigger: Trigger::OnBattery, profile: BALANCED_ID.into() });
+            self.config.rules.push(Rule { enabled: false, trigger: Trigger::OnBattery, profile: POWER_SAVING_ID.into() });
             changed = true;
         }
         if changed {
@@ -708,10 +626,10 @@ impl App {
         });
         let mut changed = false;
         let c = &mut self.config;
-        card(ui, |ui| changed |= toggle_row(ui, "Restore my settings on exit", "Choosing Exit from the tray menu returns to Normal Mode first.", &mut c.restore_on_exit));
-        card(ui, |ui| changed |= toggle_row(ui, "Notify when the profile changes", "Problems are always reported.", &mut c.notify_on_switch));
+        card(ui, |ui| changed |= toggle_row(ui, "Restore my settings on exit", "Choosing Exit from the tray menu puts your own settings back first.", &mut c.restore_on_exit));
+        card(ui, |ui| changed |= toggle_row(ui, "Notify when the mode changes", "Problems are always reported.", &mut c.notify_on_switch));
         card(ui, |ui| {
-            let o = vec![(LeftClick::Menu, "Shows the menu".into()), (LeftClick::Toggle, "Toggles Travel Mode".into()), (LeftClick::Settings, "Opens this window".into())];
+            let o = vec![(LeftClick::Menu, "Shows the menu".into()), (LeftClick::Toggle, "Switches Power Saving on or off".into()), (LeftClick::Settings, "Opens this window".into())];
             changed |= row(ui, "Clicking the tray icon", "Right-click always shows the menu.", |ui| choose(ui, "click", &mut c.left_click, &o));
         });
         card(ui, |ui| {
@@ -772,7 +690,7 @@ impl App {
 
     fn diagnostics(&mut self, ui: &mut Ui) {
         card(ui, |ui| {
-            row(ui, "Restore original settings", "Returns to Normal Mode and retries anything still outstanding. Changes you made yourself are kept.", |ui| {
+            row(ui, "Restore original settings", "Switches Power Saving off and retries anything still outstanding. Changes you made yourself are kept.", |ui| {
                 if primary(ui, "Restore now").clicked() {
                     self.send(Command::Restore);
                 }
@@ -865,14 +783,6 @@ fn scope_label(s: Scope) -> &'static str {
         Scope::Battery => ", on battery",
         Scope::External => ", plugged in",
         Scope::Device => "",
-    }
-}
-
-fn describe(id: SettingId, c: Choice) -> String {
-    match c {
-        Choice::Set(v) => id.describe(v),
-        Choice::AtMost(v) => format!("at most {}", id.describe(v)),
-        Choice::ReduceBy(v) => format!("{v}% lower"),
     }
 }
 

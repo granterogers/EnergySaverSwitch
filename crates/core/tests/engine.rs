@@ -1,8 +1,8 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use tm_core::backend::{Backend, BackendError, Key, Scope};
-use tm_core::config::{Choice, Config, Profile, BALANCED_ID, ENDURANCE_ID};
+use tm_core::config::{Choice, Config, Profile, POWER_SAVING_ID};
 use tm_core::engine::{Engine, Intent, Outcome, Status};
-use tm_core::mock::Mock;
+use tm_core::mock::{balanced, Mock, BALANCED_ID};
 use tm_core::SettingId::{self, *};
 
 struct Rig {
@@ -14,7 +14,9 @@ struct Rig {
 fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let e = Engine::open(dir.path().join("state.json")).unwrap();
-    Rig { m: Mock::laptop(), e, c: Config::default(), dir }
+    let mut c = Config::default();
+    c.profiles.insert(0, balanced());
+    Rig { m: Mock::laptop(), e, c, dir }
 }
 impl Rig {
     fn go(&mut self, id: &str) -> tm_core::engine::Report {
@@ -49,7 +51,7 @@ fn round_trip_restores_every_original_exactly() {
 fn switching_travel_profiles_keeps_the_first_baseline() {
     let mut r = rig();
     let before = r.m.values.borrow().clone();
-    for id in [BALANCED_ID, ENDURANCE_ID, BALANCED_ID, ENDURANCE_ID] {
+    for id in [BALANCED_ID, POWER_SAVING_ID, BALANCED_ID, POWER_SAVING_ID] {
         r.go(id);
     }
     assert_eq!(r.m.get(ProcessorEpp, Scope::Battery), 85);
@@ -62,8 +64,8 @@ fn switching_travel_profiles_keeps_the_first_baseline() {
 #[test]
 fn unchanged_settings_are_never_touched_or_journaled() {
     let mut r = rig();
-    r.go(ENDURANCE_ID);
-    let chosen = r.c.profile(ENDURANCE_ID).unwrap().settings.clone();
+    r.go(POWER_SAVING_ID);
+    let chosen = r.c.profile(POWER_SAVING_ID).unwrap().settings.clone();
     assert!(r.e.state.journal.iter().all(|e| chosen.contains_key(&e.key.setting)));
     assert_eq!(r.m.get(WifiRadio, Scope::Device), 1);
     assert_eq!(r.m.get(BluetoothRadio, Scope::Device), 1);
@@ -132,7 +134,7 @@ fn an_explicit_switch_after_a_user_change_returns_to_the_users_value() {
     let mut r = rig();
     r.go(BALANCED_ID);
     r.m.set(&dev(Brightness), 95);
-    r.go(ENDURANCE_ID);
+    r.go(POWER_SAVING_ID);
     assert_eq!(r.m.get(Brightness, Scope::Device), 45);
     r.go("normal");
     assert_eq!(r.m.get(Brightness, Scope::Device), 95);
@@ -141,7 +143,7 @@ fn an_explicit_switch_after_a_user_change_returns_to_the_users_value() {
 #[test]
 fn energy_saver_dimming_is_not_mistaken_for_the_user() {
     let mut r = rig();
-    r.go(ENDURANCE_ID);
+    r.go(POWER_SAVING_ID);
     r.m.energy_saver.set(true);
     r.m.set(&dev(Brightness), 24);
     r.go("normal");
@@ -226,7 +228,7 @@ fn a_crash_at_any_write_is_recoverable() {
     std::panic::set_hook(Box::new(|_| {}));
     let mut crashes = 0;
     for crash_at in 0..40 {
-        for path in [vec![ENDURANCE_ID], vec![BALANCED_ID, ENDURANCE_ID], vec![ENDURANCE_ID, BALANCED_ID, "normal"]] {
+        for path in [vec![POWER_SAVING_ID], vec![BALANCED_ID, POWER_SAVING_ID], vec![POWER_SAVING_ID, BALANCED_ID, "normal"]] {
             let mut r = rig();
             let before = r.m.values.borrow().clone();
             r.m.crash_after.set(Some(crash_at));
@@ -256,7 +258,7 @@ fn nothing_changes_if_the_journal_cannot_be_written() {
     let before = m.values.borrow().clone();
     // A folder where the temporary file belongs makes every save fail.
     std::fs::create_dir_all(dir.path().join("state.json.tmp")).unwrap();
-    assert!(e.activate(&m, Some(&Profile::balanced()), Intent::Explicit).is_err());
+    assert!(e.activate(&m, Some(&balanced()), Intent::Explicit).is_err());
     assert_eq!(*m.values.borrow(), before);
     assert!(e.is_normal());
 }
@@ -278,14 +280,14 @@ fn damaged_journal_falls_back_to_backup_and_is_never_silently_dropped() {
 #[test]
 fn boost_restores_performance_then_returns() {
     let mut r = rig();
-    r.go(ENDURANCE_ID);
+    r.go(POWER_SAVING_ID);
     r.e.start_boost(&r.m, Some(1000), None).unwrap();
     assert_eq!(r.m.get(Brightness, Scope::Device), 80);
     assert!(!r.e.boost_expired(&r.m, 999));
     assert!(r.e.boost_expired(&r.m, 1000));
     r.reopen(); // expired while the computer was off
     r.e.recover(&r.m, &r.c).unwrap();
-    assert_eq!(r.e.state.active, ENDURANCE_ID);
+    assert_eq!(r.e.state.active, POWER_SAVING_ID);
     assert_eq!(r.m.get(Brightness, Scope::Device), 45);
 }
 
@@ -304,11 +306,13 @@ fn boost_can_last_until_an_app_closes() {
 fn deleting_the_active_profile_returns_to_normal() {
     let mut r = rig();
     let before = r.m.values.borrow().clone();
-    let mut p = Profile::endurance();
+    let mut p = Profile::power_saving();
     p.name = "Flight".into();
-    let id = r.c.add_profile(p).unwrap();
+    p.id = "other".into();
+    let id = p.id.clone();
+    r.c.profiles.push(p);
     r.go(&id);
-    r.c.delete_profile(&id);
+    r.c.profiles.retain(|p| p.id != id);
     r.e.refresh(&r.m, &r.c).unwrap();
     assert_eq!(*r.m.values.borrow(), before);
     assert!(r.e.is_normal());
@@ -348,7 +352,7 @@ fn an_unconfirmed_display_change_reverts_alone() {
 #[test]
 fn energy_saver_leaves_before_brightness_is_restored() {
     let mut r = rig();
-    r.go(ENDURANCE_ID);
+    r.go(POWER_SAVING_ID);
     r.m.energy_saver.set(true);
     r.m.before_dimming.set(Some(45));
     r.m.set(&dev(Brightness), 31);
@@ -389,7 +393,7 @@ fn a_real_laptop_with_everything_set_to_never_round_trips() {
     }
     r.m.set(&dev(Brightness), 100);
     let before = r.m.values.borrow().clone();
-    for (id, brightness, screen) in [(BALANCED_ID, 60, 180), (ENDURANCE_ID, 45, 60)] {
+    for (id, brightness, screen) in [(BALANCED_ID, 60, 180), (POWER_SAVING_ID, 45, 60)] {
         r.go(id);
         for (k, v) in r.m.values.borrow().iter().filter(|(k, v)| before[*k] != **v) {
             println!("{id}: {:?} {:?}: {} -> {}", k.setting, k.scope, k.setting.describe(before[k]), k.setting.describe(*v));
@@ -407,4 +411,16 @@ fn a_real_laptop_with_everything_set_to_never_round_trips() {
     r.go("normal");
     assert_eq!(*r.m.values.borrow(), before);
     assert_eq!(HibernateTimeout.describe(0x7FFF_FFFF), "Never");
+}
+
+/// Upgrading from 0.1 while a profile that no longer exists is switched on.
+#[test]
+fn a_mode_that_was_removed_hands_back_the_originals() {
+    let mut r = rig();
+    let before = r.m.values.borrow().clone();
+    r.go(BALANCED_ID);
+    r.reopen();
+    r.e.recover(&r.m, &Config::default()).unwrap();
+    assert_eq!(*r.m.values.borrow(), before);
+    assert!(r.e.is_normal());
 }

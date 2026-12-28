@@ -149,8 +149,7 @@ impl App {
         let mark = match self.state.active.as_str() {
             _ if self.state.boost.is_some() => Mark::Boost,
             NORMAL_ID => Mark::Normal,
-            tm_core::config::ENDURANCE_ID => Mark::Endurance,
-            _ => Mark::Balanced,
+            _ => Mark::Saving,
         };
         let mut d = icon_data(self.hwnd);
         d.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP | NIF_MESSAGE;
@@ -351,7 +350,7 @@ impl App {
         let id = if self.state.active != NORMAL_ID {
             NORMAL_ID.to_string()
         } else {
-            self.state.last_travel.clone().filter(|l| self.config.profile(l).is_some()).unwrap_or(self.config.default_travel.clone())
+            tm_core::config::POWER_SAVING_ID.to_string()
         };
         self.choose(id);
     }
@@ -427,7 +426,8 @@ fn finished(done: Done) {
                         (_, NORMAL_ID) if kept => "Original settings restored. Changes you made yourself were kept.",
                         (_, NORMAL_ID) => "Original settings restored.",
                         (Job::Activate(_, true), _) => "Switched automatically by one of your rules or edits.",
-                        _ => "Energy saving is on.",
+                        _ if a.config.left_click == LeftClick::Toggle => "Click the icon again for your own settings.",
+                        _ => "Choose Normal to get your own settings back.",
                     };
                     a.notify(&title, text, false);
                 }
@@ -508,7 +508,7 @@ unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
     add(menu, MF_GRAYED, 0, &head)?;
     AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
     let boosting = state.boost.is_some();
-    add(menu, MF_STRING, ID_NORMAL, "Normal Mode")?;
+    add(menu, MF_STRING, ID_NORMAL, "Normal")?;
     let mut selected = ID_NORMAL;
     for (i, p) in config.profiles.iter().enumerate() {
         add(menu, MF_STRING, ID_PROFILE + i, &config.display_name(&p.id))?;

@@ -12,7 +12,7 @@ Check "installs" ((Start-Process $setup /S -Wait -PassThru).ExitCode -eq 0 -and 
 $tray = Start-Process "$dir\travelmode.exe" -PassThru; Start-Sleep 3
 if (-not (Test-Path $run)) { New-Item $run -Force | Out-Null } # absent on a fresh account
 Set-ItemProperty $run TravelMode "`"$dir\travelmode.exe`""
-Start-Process "$dir\travelmode.exe" "--apply endurance" -Wait; Start-Sleep 3
+Start-Process "$dir\travelmode.exe" "--on" -Wait; Start-Sleep 3
 Check "travelling" ((Plan) -ne $before)
 Check "upgrades" ((Start-Process $setup /S -Wait -PassThru).ExitCode -eq 0)
 $tray.Refresh()
@@ -20,7 +20,7 @@ Check "upgrade stops the old copy" $tray.HasExited
 Check "upgrade restores first" ((Plan) -eq $before)
 Check "upgrade keeps sign-in entry" ($null -ne (Get-ItemProperty $run).TravelMode)
 Start-Process "$dir\travelmode.exe"; Start-Sleep 3
-Start-Process "$dir\travelmode.exe" "--apply endurance" -Wait; Start-Sleep 3
+Start-Process "$dir\travelmode.exe" "--on" -Wait; Start-Sleep 3
 Start-Process "$dir\uninstall.exe" "/S _?=$dir" -Wait
 Check "uninstall restores the plan" ((Plan) -eq $before)
 Check "uninstall removes the programs" (-not (Test-Path "$dir\travelmode.exe"))

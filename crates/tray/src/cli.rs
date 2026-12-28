@@ -2,14 +2,14 @@
 use std::process::ExitCode;
 use tm_core::catalog::CATALOG;
 use tm_core::command::Command;
-use tm_core::config::{probe, Capability, Config, Paths};
+use tm_core::config::{probe, Capability, Config, Paths, POWER_SAVING_ID};
 use tm_core::engine::{Engine, Intent, Outcome, Report};
 
 const HELP: &str = "Travel Mode
 
   travelmode                 Start the tray icon
-  travelmode --restore       Put the original settings back
-  travelmode --apply <id>    Apply a profile: normal, balanced, endurance or custom-N
+  travelmode --on            Switch Power Saving on
+  travelmode --restore       Switch it off and put the original settings back
   travelmode --status        Show what this computer supports. Changes nothing.
   travelmode --quit          Restore and stop the tray icon
   travelmode --uninstall     Restore, stop the tray icon and remove the sign-in entry
@@ -47,7 +47,7 @@ fn direct(id: &str) -> std::io::Result<Report> {
     let mut engine = Engine::open(paths.state())?;
     let profile = match id {
         "normal" => None,
-        id => Some(config.profile(id).ok_or_else(|| std::io::Error::other("There is no profile with that identifier."))?),
+        _ => Some(config.saving()),
     };
     engine.state.boost = None;
     engine.activate(&*tm_win::backend(), profile, Intent::Explicit)
@@ -162,7 +162,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a[..] {
         ["--restore"] => switch("normal", Command::Restore),
-        ["--apply", id] => switch(id, Command::Activate(id.into())),
+        ["--on"] => switch(POWER_SAVING_ID, Command::Activate(POWER_SAVING_ID.into())),
         ["--status"] => status(),
         ["--quit"] => quit(),
         ["--uninstall"] => uninstall(),
