@@ -59,6 +59,8 @@ Add-Type -Namespace Tm -Name Win -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+[DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, int[] p);
+[DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
 "@
 function Shot($file) {
   $b = [Windows.Forms.SystemInformation]::VirtualScreen
@@ -88,14 +90,17 @@ if ($env:GITHUB_ACTIONS) {
   $cover = Get-Process WWAHost, CloudExperienceHost*, UserOOBEBroker -ErrorAction SilentlyContinue
   "First-run screen processes: $(@($cover).ForEach({ $_.ProcessName }) -join ', ')"
   $cover | Stop-Process -Force -ErrorAction SilentlyContinue
-  Start-Sleep 2
+  Start-Sleep 3
+  if ($cover) { [Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 1 } # the Start menu opens next
 }
+# A real pointer and button press, at a place inside the window
 function Click($ui, $x, $y) {
   $scale = [Tm.Win]::GetDpiForWindow($ui.MainWindowHandle) / 96
-  $at = [IntPtr](([int]($y * $scale) -shl 16) -bor [int]($x * $scale))
-  foreach ($m in @(0x200, 0), @(0x201, 1), @(0x202, 0)) {
-    [void][Tm.Win]::PostMessageW($ui.MainWindowHandle, $m[0], [IntPtr]$m[1], $at); Start-Sleep -Milliseconds 300
-  }
+  [int[]]$p = ($x * $scale), ($y * $scale)
+  [void][Tm.Win]::ClientToScreen($ui.MainWindowHandle, $p)
+  [void][Tm.Win]::SetCursorPos($p[0], $p[1]); Start-Sleep -Milliseconds 300
+  [Tm.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 100
+  [Tm.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 300
 }
 $config = Join-Path (Split-Path $state) "config.json"
 function Level { if (Test-Path $config) { (Get-Content $config -Raw | ConvertFrom-Json).level } }
