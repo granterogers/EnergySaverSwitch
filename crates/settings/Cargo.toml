@@ -2,3 +2,28 @@
 name = "tm-settings"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Travel Mode settings"
+
+[[bin]]
+name = "travelmode-settings"
+path = "src/main.rs"
+
+[dependencies]
+tm-core.workspace = true
+tm-win.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# DirectX works on every Windows 11 computer and lets us ask for the
+# integrated GPU, so opening settings does not wake the dedicated one.
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "wgpu_no_default_features"] }
+wgpu = { version = "30", default-features = false, features = ["dx12"] }
+rfd = { version = "0.15", default-features = false }
+
+[target.'cfg(not(windows))'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "glow", "x11"] }
+
+[build-dependencies]
+tm-core.workspace = true
+embed-resource = "3"

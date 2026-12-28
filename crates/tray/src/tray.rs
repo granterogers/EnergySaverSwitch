@@ -10,7 +10,7 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use tm_core::battery::{duration_label, tooltip, Estimator, Reading, Runtime, Usage};
-use tm_core::command::{Command, MESSAGE_TAG, WINDOW_CLASS};
+use tm_core::command::{Command, AVERAGE_TAG, MESSAGE_TAG, WINDOW_CLASS};
 use tm_core::config::{Config, LeftClick, Paths, NORMAL_ID};
 use tm_core::engine::{now, Engine, Intent, Outcome, Report, State};
 use tm_core::icon::Mark;
@@ -663,6 +663,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_COPYDATA => {
             let d = &*(lp.0 as *const COPYDATASTRUCT);
+            if d.dwData == AVERAGE_TAG {
+                let w = with(|a| a.estimator.average_w()).flatten().unwrap_or(0.0);
+                return LRESULT((w * 1000.0) as isize);
+            }
             if d.dwData != MESSAGE_TAG || d.lpData.is_null() || d.cbData > 4096 {
                 return LRESULT(0);
             }

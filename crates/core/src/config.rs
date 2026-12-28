@@ -1,6 +1,6 @@
 //! User configuration: profiles, rules and preferences.
 use crate::backend::{Backend, BackendError};
-use crate::catalog::{is_protected_process, SettingId};
+use crate::catalog::{is_protected_process, Kind, SettingId};
 use crate::rules::Rule;
 use crate::store;
 use serde::{Deserialize, Serialize};
@@ -28,9 +28,11 @@ pub enum Choice {
 impl Choice {
     /// Resolved against the original value, never the travelling one, so
     /// repeated switches cannot compound.
-    pub fn resolve(self, original: u32) -> u32 {
+    pub fn resolve(self, id: SettingId, original: u32) -> u32 {
         match self {
             Choice::Set(v) => v,
+            // Windows stores "never" as zero, which is the longest timeout.
+            Choice::AtMost(v) if matches!(id.def().kind, Kind::Seconds(_)) && (original == 0 || v == 0) => original.max(v),
             Choice::AtMost(v) => original.min(v),
             Choice::ReduceBy(p) => original - original * p.min(100) / 100,
         }

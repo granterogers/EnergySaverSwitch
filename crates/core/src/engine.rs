@@ -226,7 +226,7 @@ impl Engine {
                     return None;
                 }
             }
-            let target = choice.resolve(e.original);
+            let target = choice.resolve(key.setting, e.original);
             // Also rewrite when Windows itself has moved the value.
             if same(key.setting, current, target) && e.status == Status::Applied {
                 report.add(key, Outcome::AlreadySet(current));
@@ -242,7 +242,7 @@ impl Engine {
             report.add(key, Outcome::AlreadySet(current));
             return None;
         }
-        let target = choice.resolve(current);
+        let target = choice.resolve(key.setting, current);
         if same(key.setting, current, target) {
             report.add(key, Outcome::AlreadySet(current));
             return None;

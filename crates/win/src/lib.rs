@@ -58,4 +58,7 @@ fn _facade_is_complete() {
     let _: fn(bool) -> std::io::Result<()> = set_autostart;
     let _: fn() -> Vec<String> = running_apps;
     let _: fn() -> bool = is_simulated;
+    let _: fn() -> bool = tray_running;
+    let _: fn() -> Option<u32> = average_mw;
+    let _: fn() = start_tray;
 }

@@ -19,3 +19,7 @@ pub enum Command {
     /// Restore and exit, used by the uninstaller.
     RestoreAndQuit,
 }
+
+/// A payload with this tag asks for the tray's smoothed discharge in
+/// milliwatts. The reply is the number, or 0 while it is unknown.
+pub const AVERAGE_TAG: usize = 0x544D_0002;

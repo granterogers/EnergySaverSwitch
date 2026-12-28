@@ -4,7 +4,7 @@ pub use crate::telemetry::{effective_power_mode, read_battery};
 use std::cell::OnceCell;
 use tm_core::backend::{Backend, BackendError, Key};
 use tm_core::catalog::{Mechanism, SettingId};
-use tm_core::command::{Command, MESSAGE_TAG, WINDOW_CLASS};
+use tm_core::command::{Command, AVERAGE_TAG, MESSAGE_TAG, WINDOW_CLASS};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{E_ACCESSDENIED, LPARAM, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
@@ -46,7 +46,7 @@ impl Backend for Windows {
             Mechanism::Scheme(..) => Ok(vec![scheme::active()?]),
             Mechanism::UserPowerMode => scheme::power_mode_supported().map(|()| vec!["user".into()]),
             Mechanism::MonitorBrightness => self.wmi()?.displays(),
-            Mechanism::DisplayMode => display::internal().map(|_| vec!["internal".into()]),
+            Mechanism::DisplayMode => display::internal().map(|_| vec!["internal".into()]).map_err(|_| BackendError::Unsupported),
             Mechanism::Radio => radio::names(id),
             Mechanism::ProcessQos => Ok(vec![]),
         }
@@ -140,6 +140,27 @@ pub fn send_command(c: &Command) -> bool {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         false
+    }
+}
+
+pub fn tray_running() -> bool {
+    unsafe { FindWindowW(&HSTRING::from(WINDOW_CLASS), PCWSTR::null()).is_ok() }
+}
+
+/// The tray's smoothed discharge, which takes minutes to build up.
+pub fn average_mw() -> Option<u32> {
+    let data = COPYDATASTRUCT { dwData: AVERAGE_TAG, ..Default::default() };
+    unsafe {
+        let hwnd = FindWindowW(&HSTRING::from(WINDOW_CLASS), PCWSTR::null()).ok()?;
+        let mut mw = 0usize;
+        SendMessageTimeoutW(hwnd, WM_COPYDATA, WPARAM(0), LPARAM(&data as *const _ as isize), SMTO_ABORTIFHUNG, 500, Some(&mut mw));
+        (mw > 0).then_some(mw as u32)
+    }
+}
+
+pub fn start_tray() {
+    if let Ok(p) = tray_path() {
+        open_uri(&p.to_string_lossy());
     }
 }
 

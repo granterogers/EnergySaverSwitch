@@ -339,3 +339,15 @@ fn an_unconfirmed_display_change_reverts_alone() {
     assert_eq!(r.m.get(RefreshRate, Scope::Device), 60);
     assert_eq!(r.m.get(Brightness, Scope::Device), 60);
 }
+
+#[test]
+fn a_timeout_cap_shortens_never() {
+    let mut r = rig();
+    r.m.set(&Mock::key(DisplayTimeout, Scope::External), 0);
+    r.m.set(&Mock::key(DisplayTimeout, Scope::Battery), 60);
+    r.go(BALANCED_ID);
+    assert_eq!(r.m.get(DisplayTimeout, Scope::External), 180);
+    assert_eq!(r.m.get(DisplayTimeout, Scope::Battery), 60);
+    r.go("normal");
+    assert_eq!(r.m.get(DisplayTimeout, Scope::External), 0);
+}

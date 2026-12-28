@@ -9,13 +9,13 @@ $exe = "$bin\travelmode.exe"
 $state = "$env:TRAVELMODE_DATA\state.json"
 $failed = @()
 function Check($name, $ok) { if ($ok) { "PASS $name" } else { "FAIL $name"; $script:failed += $name } }
-function Cli { $p = Start-Process $exe -ArgumentList $args -Wait -PassThru -RedirectStandardOutput "$out\cli.txt"; Get-Content "$out\cli.txt" | Out-Host; $p.ExitCode }
+function Invoke-App { $p = Start-Process $exe -ArgumentList $args -Wait -PassThru -RedirectStandardOutput "$out\cli.txt"; Get-Content "$out\cli.txt" | Out-Host; $p.ExitCode }
 function State { Get-Content $state -Raw | ConvertFrom-Json }
 function Plan { (powercfg /query SCHEME_CURRENT) -join "`n" }
 function WaitFor($what) { foreach ($i in 1..60) { if (& $what) { return $true }; Start-Sleep -Milliseconds 250 }; $false }
 
 $before = Plan
-Check "status" ((Cli --status) -eq 0)
+Check "status" ((Invoke-App --status) -eq 0)
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $tray = Start-Process $exe -PassThru
@@ -23,7 +23,7 @@ Check "tray starts" (WaitFor { $tray.Refresh(); $tray.WaitForInputIdle(100) })
 "Startup: $($sw.ElapsedMilliseconds) ms"
 Start-Sleep 2
 
-Check "command reaches tray" ((Cli --apply endurance) -eq 0)
+Check "command reaches tray" ((Invoke-App --apply endurance) -eq 0)
 Check "profile active" (WaitFor { (Test-Path $state) -and (State).active -eq "endurance" -and -not ((State).journal | Where-Object status -ne "applied") })
 Check "plan changed" ((Plan) -ne $before)
 
@@ -33,7 +33,7 @@ Check "journal survives a kill" ((State).journal.Count -gt 0)
 $tray = Start-Process $exe -PassThru; Start-Sleep 3
 Check "restarts after a kill" (-not $tray.HasExited)
 Check "still travelling" ((State).active -eq "endurance")
-[void](Cli --restore)
+[void](Invoke-App --restore)
 Check "restored" (WaitFor { (State).active -eq "normal" -and @((State).journal).Count -eq 0 })
 Check "plan identical to the start" ((Plan) -eq $before)
 
@@ -48,8 +48,8 @@ Check "working set under 30 MB" ($tray.WorkingSet64 -lt 30MB)
 
 # Restoring without any running tray, then uninstalling
 Stop-Process $tray -Force; Start-Sleep 1
-Check "apply without a tray" ((Cli --apply balanced) -eq 0)
-Check "uninstall restores" ((Cli --uninstall) -eq 0)
+Check "apply without a tray" ((Invoke-App --apply balanced) -eq 0)
+Check "uninstall restores" ((Invoke-App --uninstall) -eq 0)
 Check "plan identical after uninstall" ((Plan) -eq $before)
 
 if (Test-Path "$bin\travelmode-settings.exe") {

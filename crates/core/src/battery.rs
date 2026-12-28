@@ -168,10 +168,30 @@ impl Estimator {
         }
         let (Some(rem), Some(full)) = (r.remaining_mwh, r.full_mwh) else { return Runtime::Unavailable };
         let Some(avg) = self.average_w() else { return Runtime::Settling };
+        let worst = self.mean(SHORT).unwrap_or(0.0).max(self.mean(LONG).unwrap_or(0.0)) / 1000.0 * CAUTION;
+        r.runtime_at(avg, worst.max(avg), rem, full, reserve_percent)
+    }
+}
+
+/// Head-room for heavier use than the recent average.
+const CAUTION: f64 = 1.15;
+
+impl Reading {
+    fn runtime_at(&self, avg: f64, worst: f64, rem: u64, full: u64, reserve_percent: u32) -> Runtime {
         let usable = (rem as f64 - full as f64 * f64::from(reserve_percent) / 100.0).max(0.0) / 1000.0;
-        let worst = self.mean(SHORT).unwrap_or(0.0).max(self.mean(LONG).unwrap_or(0.0)) / 1000.0 * 1.15;
         let minutes = |w: f64| (usable / w * 60.0).min(5999.0) as u32;
-        Runtime::Estimate { minutes: minutes(avg), conservative: minutes(worst.max(avg)) }
+        Runtime::Estimate { minutes: minutes(avg), conservative: minutes(worst) }
+    }
+
+    /// Estimate from an average that the tray has already smoothed.
+    pub fn runtime_from(&self, average_mw: Option<u32>, reserve_percent: u32) -> Runtime {
+        let (Some(_), Some(rem), Some(full)) = (self.discharge_mw(), self.remaining_mwh, self.full_mwh) else {
+            return Runtime::Unavailable;
+        };
+        match average_mw.filter(|m| *m > 100).map(|m| f64::from(m) / 1000.0) {
+            Some(w) => self.runtime_at(w, w * CAUTION, rem, full, reserve_percent),
+            None => Runtime::Settling,
+        }
     }
 }
 

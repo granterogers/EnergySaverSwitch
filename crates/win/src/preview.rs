@@ -45,3 +45,10 @@ pub fn running_apps() -> Vec<String> {
 pub fn is_simulated() -> bool {
     true
 }
+pub fn tray_running() -> bool {
+    true
+}
+pub fn average_mw() -> Option<u32> {
+    Some(17_600)
+}
+pub fn start_tray() {}
