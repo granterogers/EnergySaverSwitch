@@ -18,6 +18,9 @@ pub struct Mock {
     /// Brightness that Windows puts back shortly after it was changed, and how
     /// many times it does so.
     pub bounce: Cell<Option<(u32, u32)>>,
+    /// A switched radio reports its old state this many more times.
+    pub radio_lag: Cell<u32>,
+    stale: RefCell<BTreeMap<Key, (u32, u32)>>,
     pub apps: RefCell<Vec<(String, String)>>,
     /// Panic after this many writes, to simulate a crash.
     pub crash_after: Cell<Option<u32>>,
@@ -85,6 +88,10 @@ impl Backend for Mock {
         if let Some(e) = self.fail_read.borrow().get(&k.setting) {
             return Err(e.clone());
         }
+        if let Some((old, left)) = self.stale.borrow_mut().get_mut(k).filter(|s| s.1 > 0) {
+            *left -= 1;
+            return Ok(*old);
+        }
         self.values.borrow().get(k).copied().ok_or(BackendError::Gone)
     }
     fn write(&self, k: &Key, v: u32) -> Result<(), BackendError> {
@@ -95,6 +102,10 @@ impl Backend for Mock {
             return Err(e.clone());
         }
         self.writes.set(self.writes.get() + 1);
+        if k.setting.def().mechanism == Mechanism::Radio && self.radio_lag.get() > 0 {
+            let old = self.values.borrow().get(k).copied().unwrap_or(v);
+            self.stale.borrow_mut().insert(k.clone(), (old, self.radio_lag.get()));
+        }
         if !self.ignore_write.borrow().contains(&k.setting) {
             self.set(k, v);
         }

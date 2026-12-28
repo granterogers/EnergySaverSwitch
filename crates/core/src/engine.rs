@@ -4,7 +4,7 @@
 //! persist outcome. If the process dies at any point the next run can tell
 //! from the journal and the current value what still has to be undone.
 use crate::backend::{Backend, BackendError, Key, Scope};
-use crate::catalog::{is_protected_process, SettingId, CATALOG};
+use crate::catalog::{is_protected_process, Mechanism, SettingId, CATALOG};
 use crate::config::{Choice, Config, Profile, NORMAL_ID};
 use crate::store;
 use serde::{Deserialize, Serialize};
@@ -349,6 +349,9 @@ impl Engine {
         if let Outcome::Failed(err) = &outcome {
             e.error = Some(err.clone());
             match after {
+                // Windows took the request, and a radio can follow late. Without
+                // this record it would then stay off for good.
+                Ok(v) if v == e.original && result.is_ok() && is_radio(key.setting) => e.status = Status::Pending,
                 // Nothing changed, so there is nothing to undo.
                 Ok(v) if v == e.original => {
                     self.state.journal.remove(i);
@@ -382,12 +385,13 @@ impl Engine {
                 return false;
             }
         };
-        if current == e.original && e.status != Status::Released {
+        // A radio may only seem unchanged while it is still switching off.
+        if current == e.original && e.status != Status::Released && !is_radio(key.setting) {
             report.add(key, Outcome::Restored(current));
             self.state.journal.remove(i);
             return false;
         }
-        if e.status == Status::Released || !(ours || owned(e, current, b)) {
+        if e.status == Status::Released || !(ours || current == e.original || owned(e, current, b)) {
             report.add(key, Outcome::KeptYourChange(current));
             self.state.journal.remove(i);
             return false;
@@ -511,6 +515,10 @@ fn wanted(b: &dyn Backend, p: &Profile, portable: bool, report: &mut Report) -> 
         }
     }
     out
+}
+
+fn is_radio(id: SettingId) -> bool {
+    id.def().mechanism == Mechanism::Radio
 }
 
 /// Panels expose discrete brightness levels, so allow for rounding.

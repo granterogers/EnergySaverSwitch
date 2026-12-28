@@ -49,5 +49,17 @@ pub fn set(id: SettingId, name: &str, v: u32) -> R<()> {
     static CONSENT: OnceLock<R<()>> = OnceLock::new();
     CONSENT.get_or_init(|| Radio::RequestAccessAsync().and_then(|a| a.join()).map_err(map).and_then(allowed)).clone()?;
     let state = if v == 1 { RadioState::On } else { RadioState::Off };
-    find(id, name)?.SetStateAsync(state).and_then(|a| a.join()).map_err(map).and_then(allowed)
+    // Windows answers before the radio has switched, and sometimes drops a
+    // request that comes too soon after another. Wait, and ask again.
+    let mut last = Ok(());
+    for _ in 0..4 {
+        last = find(id, name).and_then(|r| r.SetStateAsync(state).and_then(|a| a.join()).map_err(map).and_then(allowed));
+        for _ in 0..10 {
+            if get(id, name) == Ok(v) {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    }
+    last
 }

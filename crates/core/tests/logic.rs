@@ -389,3 +389,29 @@ fn updates_accept_only_newer_well_formed_releases() {
     let a = Attempt { version: "0.10.0".into(), at: 1000, announced: false };
     assert!(a.blocks(&r, 2000) && !a.blocks(&r, 1000 + 86_400) && !a.blocks(&parse("0.10.1", &hash).unwrap(), 2000));
 }
+
+#[test]
+fn tick_boxes_switch_their_settings_and_nothing_else() {
+    use tm_core::config::*;
+    for level in 1..=MAX_LEVEL {
+        for (i, t) in TICKS.iter().enumerate() {
+            let mut c = Config::default();
+            c.set_level(3);
+            let was = c.is_ticked(level, t);
+            assert_eq!(was, i > 1 && (i < 5 || level > 2) || level == MAX_LEVEL, "{level} {}", t.label);
+            let before = c.level_profile(level);
+            c.set_tick(level, t, !was);
+            assert_eq!(c.is_ticked(level, t), !was);
+            assert!(before.iter().all(|(k, v)| t.ids.contains(k) || c.level_profile(level)[k] == *v));
+            assert!(c.saving().validate().is_ok());
+            c.set_tick(level, t, was);
+            assert_eq!(c.level_profile(level), before);
+            assert_eq!(c, { let mut d = Config::default(); d.set_level(3); d });
+        }
+    }
+    // A value picked in the advanced settings survives a tick that is already on.
+    let mut c = Config::default();
+    c.choose(2, SettingId::Brightness, Some(Choice::AtMost(55)));
+    c.set_tick(2, &TICKS[2], true);
+    assert_eq!(c.level_profile(2)[&SettingId::Brightness], Choice::AtMost(55));
+}

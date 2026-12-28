@@ -483,3 +483,20 @@ fn radios_return_when_the_slider_moves_to_a_stop_that_keeps_them() {
     assert_eq!((r.m.get(WifiRadio, Scope::Device), r.m.get(BluetoothRadio, Scope::Device)), (1, 1));
     assert!(r.e.state.journal.is_empty());
 }
+
+#[test]
+fn radios_come_back_when_windows_reports_their_state_late() {
+    for lag in 1..6 {
+        let mut r = rig();
+        r.c.set_level(4);
+        r.m.radio_lag.set(lag);
+        r.go(POWER_SAVING_ID);
+        assert_eq!((r.m.get(WifiRadio, Scope::Device), r.m.get(BluetoothRadio, Scope::Device)), (0, 0));
+        r.go("normal");
+        for _ in 0..5 {
+            r.e.refresh(&r.m, &r.c).unwrap(); // the tray tries again until nothing is left
+        }
+        assert_eq!((r.m.get(WifiRadio, Scope::Device), r.m.get(BluetoothRadio, Scope::Device)), (1, 1), "lag {lag}");
+        assert!(r.e.state.journal.is_empty(), "lag {lag}");
+    }
+}

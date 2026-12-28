@@ -2,7 +2,7 @@
 
 Try these in order. Each is safe to repeat.
 
-1. Right-click the tray icon and choose **Restore original settings**.
+1. Right-click the tray icon and choose **Normal**.
 2. If the icon is missing, start Travel Mode again. It picks up where it left off.
 3. Open the folder with `travelmode.exe`, type `cmd` in the address bar, press Enter and run:
 

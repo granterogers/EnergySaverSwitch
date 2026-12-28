@@ -169,6 +169,37 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// A full-width row with a tick box, a name and a short detail at the end.
+pub fn tick_row(ui: &mut Ui, label: &str, detail: &str, on: &mut bool) -> bool {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+    if r.clicked() {
+        *on = !*on;
+    }
+    let enabled = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, *on, label));
+    let p = palette(ui);
+    if r.hovered() && enabled {
+        ui.painter().rect_filled(rect, 8.0, p.hover.gamma_multiply(0.5));
+    }
+    let square = Rect::from_center_size(rect.left_center() + vec2(20.0, 0.0), vec2(20.0, 20.0));
+    if *on && enabled {
+        gradient(ui.painter(), square, 5.0, p.accent, p.accent2);
+        let c = square.center();
+        ui.painter().line(vec![c + vec2(-4.5, 0.3), c + vec2(-1.3, 3.6), c + vec2(4.8, -3.4)], Stroke::new(2.0, Color32::WHITE));
+    } else {
+        ui.painter().rect_stroke(square, 5.0, Stroke::new(1.5, p.muted.gamma_multiply(if enabled { 0.8 } else { 0.4 })), egui::StrokeKind::Inside);
+    }
+    if r.has_focus() {
+        ui.painter().rect_stroke(rect.shrink(1.0), 8.0, Stroke::new(2.0, p.accent_text), egui::StrokeKind::Middle);
+    }
+    let color = if enabled { p.text } else { p.muted };
+    ui.painter().text(rect.left_center() + vec2(42.0, 0.0), egui::Align2::LEFT_CENTER, label, medium(14.0), color);
+    ui.painter().text(rect.right_center() - vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, detail, egui::FontId::proportional(12.5), p.muted);
+    let clicked = r.clicked();
+    r.on_hover_cursor(egui::CursorIcon::PointingHand);
+    clicked
+}
+
 pub fn toggle_row(ui: &mut Ui, label: &str, text: &str, on: &mut bool) -> bool {
     row(ui, label, text, |ui| toggle(ui, on, label).changed())
 }
@@ -187,6 +218,7 @@ pub fn choose<T: PartialEq + Clone>(ui: &mut Ui, id: &str, value: &mut T, option
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
+    Cog,
     Processor,
     Display,
     Connectivity,
@@ -230,6 +262,14 @@ pub fn icon(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
         paint.line(v, stroke);
     };
     match icon {
+        Icon::Cog => {
+            ring(12.0, 12.0, 3.2);
+            ring(12.0, 12.0, 7.0);
+            for k in 0..8 {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                line(&[(12.0 + 7.0 * a.cos(), 12.0 + 7.0 * a.sin()), (12.0 + 9.8 * a.cos(), 12.0 + 9.8 * a.sin())]);
+            }
+        }
         Icon::Processor => {
             boxed(6.0, 6.0, 18.0, 18.0, 2.0);
             boxed(10.0, 10.0, 14.0, 14.0, 1.0);

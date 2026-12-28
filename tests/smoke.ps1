@@ -120,11 +120,14 @@ $ui = Get-Process travelmode-settings -ErrorAction SilentlyContinue | Select-Obj
 Check "a click on the tray icon opens the panel" ($ui.MainWindowTitle -eq "Travel Mode panel")
 if ($ui) {
 "Windows on screen: $((Get-Process | Where-Object MainWindowTitle | ForEach-Object { "$($_.ProcessName) '$($_.MainWindowTitle)'" }) -join '; ')"
-Click $ui 220 196; Start-Sleep 1; Shot "panel"
+Click $ui 218 112; Start-Sleep 1; Click $ui 100 317; Start-Sleep 1; Shot "panel" # Medium, screen-off row
 Check "choosing alone changes nothing" ((Level) -ne 2 -and (Epp) -eq 100)
-Click $ui 320 525
+Click $ui 210 439
 Check "confirm saves the profile" (WaitFor { (Level) -eq 2 })
 Check "confirm switches to it" (WaitFor { (Epp) -eq 70 })
+$saved = (Get-Content $config -Raw | ConvertFrom-Json).profiles[0].settings
+Check "an unticked box is left out" ($null -eq $saved.display_timeout -and $null -ne $saved.processor_epp)
+Check "and is not applied" (WaitFor { -not ((State).journal | Where-Object setting -eq "display_timeout") })
 Check "panel closes after confirm" ($ui.WaitForExit(15000))
 }
 Check "quit restores and exits" ((Invoke-App --quit) -eq 0 -and $tray.WaitForExit(5000) -and (Plan) -eq $before)

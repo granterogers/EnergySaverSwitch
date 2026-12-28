@@ -7,7 +7,7 @@ mod theme;
 mod widgets;
 
 use eframe::egui::{self, vec2, Color32, Frame, Margin, RichText, ScrollArea, Sense, Ui, Role, WidgetInfo};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 use tm_core::battery::{Reading, Usage};
@@ -70,6 +70,8 @@ pub struct App {
     pub is_panel: bool,
     /// Stop chosen in the panel but not confirmed.
     pub pick: Option<u8>,
+    /// Tick boxes changed in the panel but not confirmed, by stop and row.
+    pub ticks: BTreeMap<(u8, usize), bool>,
     pub was_focused: bool,
     /// The panel has had the keyboard focus since it opened.
     pub had_focus: bool,
@@ -154,6 +156,7 @@ impl App {
             page,
             is_panel,
             pick: None,
+            ticks: BTreeMap::new(),
             was_focused: false,
             had_focus: false,
             placed: false,

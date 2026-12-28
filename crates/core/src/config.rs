@@ -111,6 +111,26 @@ pub fn level_settings(level: u8) -> BTreeMap<SettingId, Choice> {
     }
 }
 
+/// One tick box in the panel. It stands for one or more settings.
+pub struct Tick {
+    pub label: &'static str,
+    pub ids: &'static [SettingId],
+}
+pub const TICKS: &[Tick] = {
+    use SettingId::*;
+    &[
+        Tick { label: "Turn Wi-Fi off", ids: &[WifiRadio] },
+        Tick { label: "Turn Bluetooth off", ids: &[BluetoothRadio] },
+        Tick { label: "Dim the screen", ids: &[Brightness] },
+        Tick { label: "Turn the screen off when idle", ids: &[DisplayTimeout] },
+        Tick {
+            label: "Run slower",
+            ids: &[PowerMode, ProcessorEpp, ProcessorEppClass1, ProcessorBoost, ProcessorMax, ProcessorMaxClass1, PcieLinkPower, WifiPowerSaving],
+        },
+        Tick { label: "Windows Energy Saver", ids: &[EnergySaverThreshold] },
+    ]
+};
+
 impl Profile {
     /// The one mode people switch on. Everything in it can be edited.
     pub fn power_saving() -> Self {
@@ -355,6 +375,29 @@ impl Config {
             Some(c) => s.insert(id, c),
             None => s.remove(&id),
         };
+        self.set_level_profile(level, s);
+    }
+
+    pub fn is_ticked(&self, level: u8, tick: &Tick) -> bool {
+        let s = self.level_profile(level);
+        tick.ids.iter().any(|id| match id {
+            SettingId::WifiRadio | SettingId::BluetoothRadio => s.get(id) == Some(&Choice::Set(0)),
+            _ => s.contains_key(id),
+        })
+    }
+
+    /// Ticking brings in the stop's usual values, or Maximum's where it has none.
+    pub fn set_tick(&mut self, level: u8, tick: &Tick, on: bool) {
+        if self.is_ticked(level, tick) == on {
+            return; // keeps values chosen in the advanced settings
+        }
+        let mut s = self.level_profile(level);
+        s.retain(|id, _| !tick.ids.contains(id));
+        if on {
+            let pick = |l| level_settings(l).into_iter().filter(|(id, _)| tick.ids.contains(id)).collect::<Vec<_>>();
+            let own = pick(level);
+            s.extend(if own.is_empty() { pick(MAX_LEVEL) } else { own });
+        }
         self.set_level_profile(level, s);
     }
 

@@ -32,6 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_DONE: u32 = WM_APP + 2;
 const WM_UPDATE: u32 = WM_APP + 3;
+const RETRIES: u8 = 20;
 const TIMER_SAMPLE: usize = 1;
 const TIMER_BOOST: usize = 2;
 const TIMER_DISPLAY: usize = 3;
@@ -83,6 +84,8 @@ struct App {
     automation: Automation,
     icon: Option<HICON>,
     taskbar_created: u32,
+    /// Attempts left to put back what Windows refused to change.
+    retries: u8,
     checking: bool,
     next_check: u64,
     /// Downloaded and waiting for a quiet moment.
@@ -101,6 +104,8 @@ fn execute(e: &mut Engine, b: &dyn Backend, c: &Config, job: &Job) -> std::io::R
     match job {
         Job::Recover => e.recover(b, c),
         Job::Refresh => e.refresh(b, c),
+        // Switched off since the edit was sent.
+        Job::Edited(id) if e.state.active != *id => Ok(Report::default()),
         Job::Activate(id, _) | Job::Edited(id) => {
             e.state.boost = None;
             e.activate(b, c.profile(id), Intent::Explicit)
@@ -335,6 +340,7 @@ impl App {
         // The first check for updates and a waiting one should not take long.
         let due = self.config.auto_update && self.next_check <= now() + 60 && !self.checking && update::installed();
         let secs = if self.state.active == NORMAL_ID && (self.ready.is_some() || due) { secs.min(60) } else { secs };
+        let secs = if self.outstanding() { 10 } else { secs };
         unsafe {
             SetCoalescableTimer(Some(self.hwnd), TIMER_SAMPLE, secs * 1000, None, secs * 100);
             match self.state.boost.as_ref().and_then(|b| b.until) {
@@ -384,8 +390,16 @@ impl App {
         }
     }
 
+    fn outstanding(&self) -> bool {
+        self.state.active == NORMAL_ID && self.state.unresolved() > 0 && self.retries > 0
+    }
+
     fn tick(&mut self) {
         self.sample();
+        if !self.busy && self.outstanding() {
+            self.retries -= 1;
+            self.submit(Job::Refresh);
+        }
         self.automate();
         self.find_new_apps();
         if let Some(app) = self.state.boost.as_ref().and_then(|b| b.until_app_closes.clone()) {
@@ -420,6 +434,7 @@ impl App {
 
     fn choose(&mut self, id: String) {
         self.automation.manual();
+        self.retries = RETRIES;
         self.submit(Job::Activate(id, false));
     }
 
@@ -497,7 +512,7 @@ fn finished(done: Done) {
                 let title = if a.state.boost.is_some() { "Performance boost on".into() } else { a.mode_name() };
                 let n = report.problems();
                 if n > 0 {
-                    a.notify(&title, &format!("{n} setting{} could not be changed. See Power diagnostics for details.", if n == 1 { "" } else { "s" }), true);
+                    a.notify(&title, &format!("{n} setting{} could not be changed. See Advanced settings, Diagnostics.", if n == 1 { "" } else { "s" }), true);
                 } else if a.config.notify_on_switch {
                     let kept = report.0.iter().any(|l| matches!(l.outcome, Outcome::KeptYourChange(_)));
                     let text = match (&job, a.state.active.as_str()) {
@@ -513,7 +528,7 @@ fn finished(done: Done) {
             });
         }
         Job::Edited(_) if report.problems() > 0 => {
-            with(|a| a.notify("Power Saving", "Some settings could not be changed. See Power diagnostics for details.", true));
+            with(|a| a.notify("Power Saving", "Some settings could not be changed. See Advanced settings, Diagnostics.", true));
         }
         _ => {}
     }
@@ -557,8 +572,7 @@ const ID_BOOST_END: usize = 150;
 const ID_PORTABLE: usize = 160;
 const ID_PAUSE: usize = 161;
 const ID_SETTINGS: usize = 162;
-const ID_DIAGNOSTICS: usize = 163;
-const ID_RESTORE: usize = 164;
+const ID_OPEN: usize = 163;
 const ID_EXIT: usize = 165;
 const ID_UPDATE: usize = 166;
 const ID_NORMAL: usize = 999;
@@ -580,7 +594,6 @@ unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
     let menu = CreatePopupMenu()?;
     let add = |m: HMENU, flags: MENU_ITEM_FLAGS, id: usize, text: &str| AppendMenuW(m, flags, id, &HSTRING::from(text.replace('&', "&&")));
     let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
-    let enable = |on: bool| if on { MF_ENABLED } else { MF_GRAYED };
 
     let mut head = reading.percent.map_or("Battery level unavailable".to_string(), |p| format!("Battery {p}%"));
     if let Some(mw) = reading.discharge_mw() {
@@ -605,26 +618,36 @@ unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
         CheckMenuRadioItem(menu, ID_NORMAL as u32, (ID_PROFILE + config.profiles.len()) as u32, selected as u32, MF_BYCOMMAND.0)?;
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
-    let sub = CreatePopupMenu()?;
-    for (i, (_, label)) in BOOSTS.iter().enumerate() {
-        AppendMenuW(sub, MF_STRING, ID_BOOST + i, *label)?;
-    }
-    for (i, a) in config.boost_apps.iter().enumerate() {
-        add(sub, MF_STRING, ID_BOOST_APP + i, &format!("Until {a} closes"))?;
-    }
-    let can_boost = boosting || state.active != NORMAL_ID;
-    AppendMenuW(menu, MF_POPUP | enable(can_boost), sub.0 as usize, w!("Performance boost"))?;
+    // The rest appears only for people who set it up.
+    let mut extra = false;
     if boosting {
+        extra = true;
         add(menu, MF_STRING, ID_BOOST_END, "End performance boost")?;
+    } else if state.active != NORMAL_ID && !config.boost_apps.is_empty() {
+        extra = true;
+        let sub = CreatePopupMenu()?;
+        for (i, (_, label)) in BOOSTS.iter().enumerate() {
+            AppendMenuW(sub, MF_STRING, ID_BOOST + i, *label)?;
+        }
+        for (i, a) in config.boost_apps.iter().enumerate() {
+            add(sub, MF_STRING, ID_BOOST_APP + i, &format!("Until {a} closes"))?;
+        }
+        AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Performance boost"))?;
     }
-    add(menu, check(state.portable), ID_PORTABLE, "Portable power mode")?;
-    let has_rules = config.rules.iter().any(|r| r.enabled);
-    add(menu, check(state.automation_paused) | enable(has_rules), ID_PAUSE, "Pause automatic switching")?;
-    AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
-    add(menu, MF_STRING, ID_SETTINGS, "Settings")?;
-    add(menu, MF_STRING, ID_DIAGNOSTICS, "Power diagnostics")?;
+    if state.portable {
+        extra = true;
+        add(menu, check(true), ID_PORTABLE, "Portable power mode")?;
+    }
+    if config.rules.iter().any(|r| r.enabled) {
+        extra = true;
+        add(menu, check(state.automation_paused), ID_PAUSE, "Pause automatic switching")?;
+    }
+    if extra {
+        AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
+    }
+    add(menu, MF_STRING, ID_OPEN, "Open")?;
+    add(menu, MF_STRING, ID_SETTINGS, "Advanced settings")?;
     add(menu, MF_STRING, ID_UPDATE, "Check for updates")?;
-    add(menu, MF_STRING, ID_RESTORE, "Restore original settings")?;
     add(menu, MF_STRING, ID_EXIT, "Exit")?;
 
     let mut pt = POINT::default();
@@ -638,13 +661,9 @@ unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
     match id {
         ID_NORMAL => with(|a| a.choose(NORMAL_ID.into())),
         ID_SETTINGS => Some(open_settings("profiles")),
-        ID_DIAGNOSTICS => Some(open_settings("diagnostics")),
+        ID_OPEN => Some(open_settings("panel")),
         ID_EXIT => Some(request_exit()),
         ID_UPDATE => with(|a| a.command(Command::Update)),
-        ID_RESTORE => with(|a| {
-            a.automation.manual();
-            a.submit(Job::RestoreAndTell);
-        }),
         ID_PORTABLE => with(|a| a.submit(Job::Portable(!state.portable))),
         ID_PAUSE => with(|a| a.submit(Job::Pause(!state.automation_paused))),
         ID_BOOST_END => with(|a| a.submit(Job::EndBoost)),
@@ -879,6 +898,7 @@ unsafe fn window(paths: Paths, engine: Engine, config: Config, config_error: Opt
         automation: Automation::default(),
         icon: None,
         taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
+        retries: RETRIES,
         checking: false,
         next_check: now() + 60,
         ready: None,
