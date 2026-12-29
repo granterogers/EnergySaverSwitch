@@ -1,2 +1,4 @@
 /target
 /dist
+tests/trayhub/bin/
+tests/trayhub/obj/
