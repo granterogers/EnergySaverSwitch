@@ -194,12 +194,14 @@ function Press($x, $y) {
   [Tm.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 100
   [Tm.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
 }
-Press 170 150
+Press 130 56
 [void](Invoke-App --on); [void](WaitFor { (State).active -eq "endurance" }); Start-Sleep 2
 Check "the app in front keeps its speed" ((Rests) -eq 0)
 Press 512 755 # the taskbar
 Check "it slows down once another comes forward" (WaitFor { (Rests) -eq 1 })
-Press 170 150
+Press 130 56
+Start-Sleep 1
+"In front: $([Tm.Win]::GetForegroundWindow()), the app: $($app.MainWindowHandle)"
 Check "and recovers when it returns" (WaitFor { (Rests) -eq 0 })
 Shot "front"
 $cpu = $tray.TotalProcessorTime.TotalMilliseconds; Start-Sleep 10; $tray.Refresh()

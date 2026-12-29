@@ -23,7 +23,7 @@ The window draws with DirectX 12 and asks for the integrated GPU, so opening it 
 
 - **Slower background apps** use Windows efficiency mode (EcoQoS). Left alone: the app in front, apps with an active sound stream, every process belonging to either, everything in the Windows folder, protected and Dell processes, and anything with more rights than Travel Mode. An app that sets its own mode keeps it. Windows announces a change of the app in front, so there is no polling for that. New apps are picked up with the battery sample.
 - **Refresh rate.** 48 Hz if the panel offers it. The first time, a dialog asks whether the screen looks right and goes back after 15 seconds without an answer. The confirmed rate is remembered.
-- **Efficient cores first** sets `SCHEDPOLICY` and `SHORTSCHEDPOLICY` to "prefer efficient processors". The tests compare their identifiers with `powercfg /aliases`.
+- **Efficient cores first** sets `SCHEDPOLICY` and `SHORTSCHEDPOLICY` to "prefer efficient processors". The tests check both identifiers against the names Windows gives them.
 - **Sleep when idle** is off by default because it interrupts downloads and long jobs.
 
 ## Restoration
