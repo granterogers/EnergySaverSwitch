@@ -1,4 +1,4 @@
-# Runs battery-test.ps1 against the installed app with a simulated battery.
+# Runs battery-test.ps1 or check.ps1 against the installed app with a simulated battery.
 param([string]$Case)
 $ErrorActionPreference = "Stop"
 $global:Case = $Case; $global:reads = 0
@@ -17,7 +17,10 @@ function global:Get-CimInstance {
   [pscustomobject]@{ PowerOnline = $on; DischargeRate = [uint32]$w; RemainingCapacity = [uint32]$left }
 }
 $script = (Get-Content "$PSScriptRoot\battery-test.ps1" -Raw).Replace('$settle = 120; $measure = 300; $every = 5', '$settle = 2; $measure = 8; $every = 1')
-if ($Case -eq "fallback") {
+if ($Case -like "check*") {
+  $script = (Get-Content "$PSScriptRoot\check.ps1" -Raw).Replace('$settle = 40; $measure = 80; $every = 5; $patience = 300', '$settle = 2; $measure = 6; $every = 1; $patience = 3')
+}
+if ($Case -in "fallback", "check") {
   # The app's own reading, as a laptop on battery would print it
   $dir = "$env:LOCALAPPDATA\Programs\Travel Mode"
   @'
@@ -38,10 +41,17 @@ $out
 # The report goes straight to the screen, so read the copy the script saves.
 $saved = "$env:LOCALAPPDATA\Programs\Travel Mode\battery-test.txt"
 if (Test-Path $saved) { $out += Get-Content $saved -Raw }
+if ($Case -like "check*") {
+  $out = Get-Content "$env:LOCALAPPDATA\Programs\Travel Mode\check.txt" -Raw; $out
+  foreach ($want in "Switched on: yes", "Turn display off after: ", "Everything back as it was: yes", $(if ($Case -eq "check") { "Power use: 20.1 W normally, 14.1 W saving" } else { "Power use: not measured" })) {
+    if ($out -notmatch [regex]::Escape($want)) { throw "Expected: $want" }
+  }
+}
 $want = switch ($Case) {
   "plugged" { "Unplug the charger" }
   "low" { "Charge it to at least 75%" }
   "charger-midway" { "STOPPED EARLY: the charger was connected" }
+  { $_ -like "check*" } { "Travel Mode check" }
   default { "RESULT: Power Saving used less power" }
 }
 if ($out -notmatch [regex]::Escape($want)) { throw "Expected: $want" }

@@ -2599,7 +2599,7 @@ dependencies = [
 
 [[package]]
 name = "tm-core"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2608,7 +2608,7 @@ dependencies = [
 
 [[package]]
 name = "tm-settings"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "eframe",
  "embed-resource",
@@ -2619,7 +2619,7 @@ dependencies = [
 
 [[package]]
 name = "tm-tray"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "embed-resource",
  "serde_json",
@@ -2630,7 +2630,7 @@ dependencies = [
 
 [[package]]
 name = "tm-win"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "serde_json",
  "tm-core",

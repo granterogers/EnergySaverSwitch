@@ -2,7 +2,9 @@
 
 Get approval first if the computer is managed by an organisation.
 
-## 1. First run, about 15 minutes
+## 1. First run
+
+The quick way is `tests/check.ps1`: it switches saving on and off once, checks that every setting comes back, takes a rough power reading and copies a report. By hand, about 15 minutes:
 
 1. In PowerShell, in the program folder, run `.\travelmode.exe --status | Out-Host` and keep the output. It changes nothing.
 2. Record a baseline: `powercfg /query SCHEME_CURRENT > before.txt`. Note brightness and power mode.

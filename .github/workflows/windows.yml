@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [wmi, fallback, plugged, charger-midway, low]
+        case: [wmi, fallback, plugged, charger-midway, low, check, check-plugged]
     runs-on: windows-latest
     timeout-minutes: 8
     steps:

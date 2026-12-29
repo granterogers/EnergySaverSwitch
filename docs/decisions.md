@@ -26,6 +26,8 @@ The window draws with DirectX 12 and asks for the integrated GPU, so opening it 
 - **Efficient cores first** sets `SCHEDPOLICY` and `SHORTSCHEDPOLICY` to "prefer efficient processors". The tests check both identifiers against the names Windows gives them.
 - **Sleep when idle** is off by default because it interrupts downloads and long jobs.
 
+- **The window is exactly as big as what shows.** Up to 0.9.0 it kept its full height with the upper part hidden, and tools that outline windows drew a frame around nothing. It now grows just before the list rolls up and shrinks once it is gone. Both mouse buttons on the tray icon open it, so there is no separate menu.
+
 ## Restoration
 
 1. Read all originals. 2. Save them with the intended values and flush to disk. 3. Change. 4. Read back. 5. Save the outcome.

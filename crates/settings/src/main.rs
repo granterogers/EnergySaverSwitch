@@ -24,7 +24,7 @@ const WIDTH: f32 = 380.0;
 const BAR: f32 = 92.0;
 const EDGE: f32 = 22.0;
 /// The part that rolls up.
-const LIST: f32 = 56.0 + 38.0 * TICKS.len() as f32 + 12.0;
+const LIST: f32 = 56.0 + 38.0 * TICKS.len() as f32 + 8.0 + 38.0 + 10.0;
 
 /// What the background thread learns about the computer.
 enum Fact {
@@ -57,6 +57,10 @@ struct App {
     problem: Option<String>,
     /// Visible height and scale last given to the window.
     shown: (f32, f32),
+    /// Whether the window has room for the list. It is no larger than what
+    /// shows, except while that moves.
+    tall: bool,
+    autostart: bool,
     had_focus: bool,
     last_ask: Instant,
     last_look: Option<Instant>,
@@ -135,6 +139,8 @@ impl App {
             open: false,
             problem,
             shown: (0.0, 0.0),
+            tall: false,
+            autostart: tm_win::autostart_enabled(),
             had_focus: false,
             last_ask: Instant::now(),
             last_look: None,
@@ -193,21 +199,30 @@ impl App {
         }
     }
 
-    /// The window keeps its full size. Only the visible part grows, upwards, so
-    /// the switch stays put and nothing is ever drawn at the wrong size.
+    /// Makes the window taller before the list rolls up and lower once it is
+    /// gone. In between only the visible part changes, so the picture is never
+    /// stretched on the way.
     fn show_part(&mut self, ctx: &egui::Context, visible: f32) {
         let scale = ctx.pixels_per_point();
-        if (visible, scale) == self.shown {
+        let tall = self.open || visible > BAR;
+        if (visible, scale) == self.shown && tall == self.tall {
             return;
         }
         let px = |v: f32| (v * scale).round() as i32;
-        let moved = scale != self.shown.1;
+        let (moved, resized) = (scale != self.shown.1, tall != self.tall);
         self.shown = (visible, scale);
-        let full = BAR + LIST;
-        tm_win::reveal(TITLE, px(full) - px(visible), px(WIDTH), px(full), px(9.0));
+        self.tall = tall;
+        let height = px(if tall { BAR + LIST } else { BAR });
+        let (width, top, margin, radius) = (px(WIDTH), height - px(visible), px(12.0), px(9.0));
         if moved {
-            tm_win::place(TITLE, px(WIDTH), px(full), px(12.0));
+            tm_win::place(TITLE, width, height, top, margin, radius);
             ctx.send_viewport_cmd(ViewportCommand::Focus);
+        } else if resized {
+            // From another thread, so that the next picture already has the new
+            // size. From here, this one would still be shown, stretched.
+            std::thread::spawn(move || tm_win::place(TITLE, width, height, top, margin, radius));
+        } else {
+            tm_win::reveal(TITLE, top, width, height, radius);
         }
     }
 
@@ -224,6 +239,32 @@ impl App {
             if ui.add_enabled_ui(!missing, |ui| tick_row(ui, t.label, &text, &mut on)).inner {
                 self.tick(t, on);
             }
+        }
+        ui.add_space(8.0);
+        // About the program rather than the switch.
+        let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 38.0));
+        let part = |from: f32, to: f32| egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(from, row.top()), pos2(to, row.bottom())));
+        let mut start = self.autostart;
+        if ui.scope_builder(part(row.left(), row.left() + 196.0), |ui| tick_row(ui, "Start with Windows", "", &mut start)).inner {
+            match tm_win::set_autostart(start) {
+                Ok(()) => self.autostart = start,
+                Err(_) => self.problem = Some("Windows did not allow that.".into()),
+            }
+        }
+        let quit = ui.scope_builder(part(row.right() - 54.0, row.right()), |ui| text_button(ui, "Quit")).inner;
+        let update = ui.scope_builder(part(row.right() - 126.0, row.right() - 56.0), |ui| text_button(ui, "Update")).inner;
+        let command = if quit.on_hover_text("Puts your settings back and closes Travel Mode").clicked() {
+            Command::RestoreAndQuit
+        } else if update.on_hover_text("Look for a newer version now").clicked() {
+            Command::Update
+        } else {
+            return;
+        };
+        // An update waits for this window to close, and a notification tells the rest.
+        if tm_win::send_command(&command) || tm_win::is_simulated() {
+            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+        } else {
+            self.problem = Some("Travel Mode is not responding.".into());
         }
     }
 
@@ -281,7 +322,9 @@ impl eframe::App for App {
         let p = palette(ui);
         let ctx = ui.ctx().clone();
         let time = if tm_win::animations_enabled() { 0.28 } else { 0.0 };
-        let rolled = ctx.animate_bool_with_time_and_easing(egui::Id::unique("open"), self.open, time, egui::emath::easing::cubic_in_out);
+        // The window grows first.
+        let room = ui.max_rect().height() > BAR + LIST - 2.0;
+        let rolled = ctx.animate_bool_with_time_and_easing(egui::Id::unique("open"), self.open && room, time, egui::emath::easing::cubic_in_out);
         self.show_part(&ctx, BAR + LIST * rolled);
 
         egui::CentralPanel::default().frame(Frame::new().fill(p.page)).show(ui, |ui| {
@@ -330,7 +373,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(icon)
-            .with_inner_size([WIDTH, BAR + LIST])
+            .with_inner_size([WIDTH, if tm_win::is_simulated() { BAR + LIST } else { BAR }])
             .with_resizable(false)
             .with_decorations(false)
             .with_taskbar(false)

@@ -1,6 +1,7 @@
 //! Small helpers for our own windows.
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE};
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -27,19 +28,25 @@ pub fn bring_forward(title: &str) -> bool {
     true
 }
 
-/// Puts a window of ours in the corner above the clock, in pixels.
-pub fn place(title: &str, width: i32, height: i32, margin: i32) -> bool {
+/// Puts a window of ours in the corner above the clock and shows it from `top`
+/// down. All in pixels.
+pub fn place(title: &str, width: i32, height: i32, top: i32, margin: i32, radius: i32) -> bool {
     let Some(h) = find(title) else { return false };
     let mut r = RECT::default();
     unsafe {
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut r as *mut _ as *mut _), Default::default()).is_ok()
-            && SetWindowPos(h, None, r.right - width - margin, r.bottom - height - margin, width, height, SWP_NOZORDER | SWP_NOACTIVATE).is_ok()
+        // Windows' own frame would show around the edge.
+        let none = DWMWA_COLOR_NONE;
+        let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &none as *const _ as *const _, 4);
+        let ok = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut r as *mut _ as *mut _), Default::default()).is_ok()
+            && SetWindowPos(h, None, r.right - width - margin, r.bottom - height - margin, width, height, SWP_NOZORDER | SWP_NOACTIVATE).is_ok();
+        reveal(title, top, width, height, radius);
+        ok
     }
 }
 
 /// Shows only the window below `top`, with rounded corners. The rest is not
-/// there for the mouse either. Resizing instead would stretch the picture
-/// until the next one is drawn.
+/// there for the mouse either. Only while something moves: tools that outline
+/// windows go by their full size.
 pub fn reveal(title: &str, top: i32, width: i32, height: i32, radius: i32) {
     let Some(h) = find(title) else { return };
     unsafe {

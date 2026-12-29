@@ -104,3 +104,14 @@ pub fn tick_row(ui: &mut Ui, label: &str, detail: &str, on: &mut bool) -> bool {
     r.on_hover_cursor(CursorIcon::PointingHand);
     clicked
 }
+
+pub fn text_button(ui: &mut Ui, label: &str) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(ui.available_size(), Sense::click());
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    let p = palette(ui);
+    if r.hovered() || r.has_focus() {
+        ui.painter().rect_filled(rect, 8.0, p.hover.gamma_multiply(0.5));
+    }
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, medium(13.0), p.accent_text);
+    r.on_hover_cursor(CursorIcon::PointingHand)
+}

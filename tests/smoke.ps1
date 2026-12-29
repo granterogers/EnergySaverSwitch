@@ -64,7 +64,7 @@ Check "apply without a tray" ((Invoke-App --on) -eq 0)
 Check "uninstall restores" ((Invoke-App --uninstall) -eq 0)
 Check "plan identical after uninstall" ((Plan) -eq $before)
 
-# What people see: the tray menu and the window
+# What people see: the window
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace Tm -Name Win -MemberDefinition @"
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
@@ -93,15 +93,7 @@ function Shot($file) {
 $tray = Start-Process $exe -PassThru; Start-Sleep 3
 $h = [Tm.Win]::FindWindowW("TravelMode.Tray.Window", [NullString]::Value)
 [void][Tm.Win]::SetCursorPos(700, 650)
-# The same message Explorer sends for a right-click on the icon
-[void][Tm.Win]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x7B); Start-Sleep 2
-Shot "menu"
-# Keys go straight to the menu's thread: a scripted open does not get the
-# keyboard focus that a real click grants. Down x3 passes the battery line.
-foreach ($key in 0x28, 0x28, 0x28, 0x0D) {
-  [void][Tm.Win]::PostMessageW($h, 0x100, [IntPtr]$key, [IntPtr]1); Start-Sleep -Milliseconds 200
-}
-Check "tray menu switches Power Saving on" (WaitFor { (State).active -eq "endurance" })
+Check "saving switches on" ((Invoke-App --on) -eq 0 -and (WaitFor { (State).active -eq "endurance" }))
 Start-Sleep 2; Shot "notification"
 
 # Fresh ARM test machines show Windows' first-run privacy screen over
@@ -137,12 +129,20 @@ $python = (Get-Command python).Source
 $app = Start-Process $python '-c "import time; time.sleep(600)"' -PassThru -WindowStyle Hidden
 [void](Invoke-App --restore)
 [void](WaitFor { (State).active -eq "normal" -and @((State).journal).Count -eq 0 })
-[void][Tm.Win]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x400) # a left-click on the icon
-foreach ($i in 1..60) { # emulated programs start slowly
-  Start-Sleep -Milliseconds 500
-  $ui = Get-Process travelmode-settings -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($ui.MainWindowTitle -eq "Travel Mode panel") { break }
+# What Explorer sends for a click on the icon: 0x7B right, 0x400 left
+function Open-Panel($button) {
+  [void][Tm.Win]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]$button)
+  foreach ($i in 1..60) { # emulated programs start slowly
+    Start-Sleep -Milliseconds 500
+    $p = Get-Process travelmode-settings -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($p.MainWindowTitle -eq "Travel Mode panel") { return $p }
+  }
 }
+$ui = Open-Panel 0x7B; Start-Sleep 2
+$right = [bool]$ui
+if ($ui) { [void]$ui.CloseMainWindow(); [void]$ui.WaitForExit(15000); $ui = $null }
+Check "a right-click opens the same window" $right
+$ui = Open-Panel 0x400
 Start-Sleep 3
 Check "a click on the tray icon opens the window" ($ui.MainWindowTitle -eq "Travel Mode panel")
 if ($ui) {
@@ -150,12 +150,14 @@ if ($ui) {
 "On screen: $((Get-Process | Where-Object MainWindowTitle | ForEach-Object { "$($_.ProcessName) '$($_.MainWindowTitle)'" }) -join '; ')"
 Shot "closed"
 $small = Edges
+function Whole { [int[]]$w = 0, 0, 0, 0; [void][Tm.Win]::GetWindowRect($ui.MainWindowHandle, $w); $w -join " " }
+Check "the window is no larger than what shows" ((Whole) -eq ($small -join " "))
 # The gear rolls the tick boxes up. Film it.
-Click $ui 262 456 0
+Click $ui 262 46 0
 $film = foreach ($i in 1..16) {
   $e = Edges
-  $f = New-Object Drawing.Bitmap 400, 520
-  [Drawing.Graphics]::FromImage($f).CopyFromScreen(($small[2] - 390), ($small[3] - 510), 0, 0, $f.Size)
+  $f = New-Object Drawing.Bitmap 400, 560
+  [Drawing.Graphics]::FromImage($f).CopyFromScreen(($small[2] - 390), ($small[3] - 550), 0, 0, $f.Size)
   [pscustomobject]@{ Top = $e[1]; Bottom = $e[3]; Image = $f }
 }
 $n = 0; foreach ($f in $film) { $f.Image.Save("$out\film-{0:d2}.png" -f $n++) }
@@ -168,7 +170,7 @@ Shot "open"
 Click $ui 100 185
 Check "a tick box is saved at once" (WaitFor { (Test-Path $config) -and -not (Ticked "display_timeout") -and (Ticked "processor_epp") })
 Check "and changes nothing while off" ((State).active -eq "normal" -and (Plan) -eq $before)
-Click $ui 326 456
+Click $ui 326 500
 Check "the switch turns power saving on" (WaitFor { (State).active -eq "endurance" -and (Applied "processor_epp") -eq 100 })
 Check "an unticked setting is left alone" ($null -eq (Applied "display_timeout"))
 # The apps in the background: this one is not part of Windows
@@ -179,11 +181,11 @@ Check "Windows itself is not" (-not ((State).journal | Where-Object { $_.setting
 Start-Sleep 1; Shot "on"
 Click $ui 100 185
 Check "a tick applies right away while on" (WaitFor { (Applied "display_timeout") -eq 60 })
-Click $ui 326 456
+Click $ui 326 500
 Check "the switch turns it off" (WaitFor { (State).active -eq "normal" -and @((State).journal).Count -eq 0 })
 Check "and everything is back" ((Plan) -eq $before)
-Click $ui 262 456; Start-Sleep 1
-Check "the gear rolls them away again" (((Edges) -join " ") -eq ($small -join " "))
+Click $ui 262 500; Start-Sleep 1
+Check "the gear rolls them away again" (((Edges) -join " ") -eq ($small -join " ") -and (Whole) -eq ($small -join " "))
 [void]$ui.CloseMainWindow()
 Check "the window's process exits when closed" ($ui.WaitForExit(15000))
 $ui = $null
@@ -219,5 +221,11 @@ Shot "front"
 $cpu = $tray.TotalProcessorTime.TotalMilliseconds; Start-Sleep 10; $tray.Refresh()
 "Tray while saving: $([int]($tray.TotalProcessorTime.TotalMilliseconds - $cpu)) ms of processor time in 10 s, $([int]($tray.WorkingSet64 / 1MB)) MB"
 $app | Stop-Process
-Check "quit restores and exits" ((Invoke-App --quit) -eq 0 -and $tray.WaitForExit(5000) -and (Plan) -eq $before)
+[void](WaitFor { (State).active -eq "endurance" })
+$ui = Open-Panel 0x400; Start-Sleep 3
+Click $ui 262 46; Start-Sleep 1; Shot "quit"
+Click $ui 341 421
+Check "Quit in the window restores and exits" ($tray.WaitForExit(15000) -and (Plan) -eq $before -and @((State).journal).Count -eq 0)
+Check "and closes the window" ($ui.WaitForExit(15000))
+$ui = $null
 if ($failed) { throw "Failed: $($failed -join ', ')" }

@@ -46,7 +46,7 @@ pub fn start_tray() {}
 pub fn bring_forward(_: &str) -> bool {
     false
 }
-pub fn place(_: &str, _: i32, _: i32, _: i32) -> bool {
+pub fn place(_: &str, _: i32, _: i32, _: i32, _: i32, _: i32) -> bool {
     false
 }
 pub fn animations_enabled() -> bool {

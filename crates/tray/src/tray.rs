@@ -1,4 +1,4 @@
-//! Tray icon, menu, notifications and background sampling.
+//! Tray icon, notifications and background sampling.
 //!
 //! The window thread never touches power settings. Each change runs as a job
 //! on a short-lived thread, one at a time, and reports back with a message.
@@ -11,7 +11,7 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
-use tm_core::battery::{duration_label, tooltip, Estimator, Reading, Runtime, Usage};
+use tm_core::battery::{tooltip, Estimator, Reading, Usage};
 use tm_core::command::{Command, AVERAGE_TAG, MESSAGE_TAG, PANEL_TITLE, WINDOW_CLASS};
 use tm_core::update::{EVERY_SECONDS, RETRY_SECONDS};
 use tm_core::apps::GraphicsUse;
@@ -80,7 +80,7 @@ struct App {
     paths: Paths,
     config: Config,
     engine: Arc<Mutex<Engine>>,
-    /// Copy of the engine's state for menus and tooltips.
+    /// Copy of the engine's state for tooltips.
     state: State,
     queue: VecDeque<Job>,
     busy: bool,
@@ -105,7 +105,7 @@ struct App {
 }
 
 thread_local! {
-    /// Menus and dialogs pump messages, so borrows must stay short.
+    /// Dialogs pump messages, so borrows must stay short.
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
 fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
@@ -681,98 +681,6 @@ fn request_exit() {
     }
 }
 
-const ID_BOOST_END: usize = 150;
-const ID_PORTABLE: usize = 160;
-const ID_PAUSE: usize = 161;
-const ID_AUTOSTART: usize = 162;
-const ID_OPEN: usize = 163;
-const ID_EXIT: usize = 165;
-const ID_UPDATE: usize = 166;
-const ID_NORMAL: usize = 999;
-const ID_PROFILE: usize = 1000;
-
-unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
-    with(App::sample);
-    let Some((config, state, reading, runtime)) = with(|a| (a.config.clone(), a.state.clone(), a.reading.clone(), a.estimator.runtime(&a.reading, a.config.reserve_percent))) else {
-        return Ok(());
-    };
-    let autostart = tm_win::autostart_enabled();
-    let menu = CreatePopupMenu()?;
-    let add = |m: HMENU, flags: MENU_ITEM_FLAGS, id: usize, text: &str| AppendMenuW(m, flags, id, &HSTRING::from(text.replace('&', "&&")));
-    let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
-
-    let mut head = reading.percent.map_or("Battery level unavailable".to_string(), |p| format!("Battery {p}%"));
-    if let Some(mw) = reading.discharge_mw() {
-        head += &format!(", using {:.1} W", f64::from(mw) / 1000.0);
-    }
-    if let Runtime::Estimate { minutes, .. } = runtime {
-        head += &format!(", about {} left", duration_label(minutes));
-    }
-    add(menu, MF_GRAYED, 0, &head)?;
-    AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
-    let boosting = state.boost.is_some();
-    add(menu, MF_STRING, ID_NORMAL, "Normal")?;
-    let mut selected = ID_NORMAL;
-    for (i, p) in config.profiles.iter().enumerate() {
-        add(menu, MF_STRING, ID_PROFILE + i, &config.display_name(&p.id))?;
-        if p.id == state.active {
-            selected = ID_PROFILE + i;
-        }
-    }
-    if !boosting {
-        CheckMenuRadioItem(menu, ID_NORMAL as u32, (ID_PROFILE + config.profiles.len()) as u32, selected as u32, MF_BYCOMMAND.0)?;
-    }
-    AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
-    // The rest appears only for people who set it up.
-    let mut extra = false;
-    if boosting {
-        extra = true;
-        add(menu, MF_STRING, ID_BOOST_END, "End performance boost")?;
-    }
-    if state.portable {
-        extra = true;
-        add(menu, check(true), ID_PORTABLE, "Portable power mode")?;
-    }
-    if config.rules.iter().any(|r| r.enabled) {
-        extra = true;
-        add(menu, check(state.automation_paused), ID_PAUSE, "Pause automatic switching")?;
-    }
-    if extra {
-        AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
-    }
-    add(menu, MF_STRING, ID_OPEN, "Open")?;
-    add(menu, check(autostart), ID_AUTOSTART, "Start with Windows")?;
-    add(menu, MF_STRING, ID_UPDATE, "Check for updates")?;
-    add(menu, MF_STRING, ID_EXIT, "Exit")?;
-
-    let mut pt = POINT::default();
-    GetCursorPos(&mut pt)?;
-    // Without this the menu would not close when clicking elsewhere.
-    let _ = SetForegroundWindow(hwnd);
-    let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, pt.x, pt.y, None, hwnd, None).0 as usize;
-    let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-    DestroyMenu(menu)?;
-
-    match id {
-        ID_NORMAL => with(|a| a.choose(NORMAL_ID.into())),
-        ID_AUTOSTART => {
-            if let Err(e) = tm_win::set_autostart(!autostart) {
-                message(&format!("Windows did not allow this.\n\n{e}"), true);
-            }
-            Some(())
-        }
-        ID_OPEN => Some(open_settings()),
-        ID_EXIT => Some(request_exit()),
-        ID_UPDATE => with(|a| a.command(Command::Update)),
-        ID_PORTABLE => with(|a| a.submit(Job::Portable(!state.portable))),
-        ID_PAUSE => with(|a| a.submit(Job::Pause(!state.automation_paused))),
-        ID_BOOST_END => with(|a| a.submit(Job::EndBoost)),
-        _ if id >= ID_PROFILE => with(|a| a.choose(config.profiles[id - ID_PROFILE].id.clone())),
-        _ => None,
-    };
-    Ok(())
-}
-
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 /// Runs on our own thread, between messages. Waits a moment because switching
@@ -794,17 +702,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         }
                     });
                 }
-                WM_CONTEXTMENU => {
-                    let _ = show_menu(hwnd);
-                }
+                // Both buttons lead to the one window.
+                WM_CONTEXTMENU => open_settings(),
                 NIN_SELECT | 0x401 => match with(|a| a.config.left_click).unwrap_or_default() {
-                    LeftClick::Menu => {
-                        let _ = show_menu(hwnd);
-                    }
                     LeftClick::Toggle => {
                         with(App::toggle);
                     }
-                    LeftClick::Settings => open_settings(),
+                    LeftClick::Menu | LeftClick::Settings => open_settings(),
                 },
                 _ => {}
             }
