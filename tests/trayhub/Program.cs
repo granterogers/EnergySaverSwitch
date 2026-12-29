@@ -35,6 +35,23 @@ foreach (Process p in Process.GetProcessesByName("travelmode"))
 }
 
 string before = Windows();
+if (args is ["held", string how])
+{
+    // What happens to a change while another program has the file open?
+    await TravelModeClient.SetAsync(true, limit);
+    await TravelModeClient.SetAsync(false, limit);
+    FileShare share = how == "shared" ? FileShare.ReadWrite | FileShare.Delete : FileShare.Read;
+    PowerSaving held;
+    using (new FileStream(Path.Combine(TravelModeClient.DataFolder, "state.json"), FileMode.Open, FileAccess.Read, share))
+    {
+        held = await TravelModeClient.SetAsync(true, TimeSpan.FromSeconds(6));
+    }
+
+    bool changed = Windows() != before;
+    Check($"file held open, {how}: {(share == FileShare.Read ? "the change is refused" : "the change goes through")}", changed == (how == "shared"), $"{held}, display off after: {Windows()}");
+    return failed;
+}
+
 Check("it starts off", TravelModeClient.Read() == PowerSaving.Off, $"display off after: {before}");
 
 // Read as fast as possible throughout, to show that reading never gets in the way of saving.
@@ -73,6 +90,13 @@ stop.Cancel();
 await reader;
 Check("reading never blocked it", reads > 100, $"{reads} reads, {misses} to try again, seen: {string.Join(", ", seen)}");
 Check("asking for off twice is harmless", await TravelModeClient.SetAsync(false, limit) == PowerSaving.Off);
+
+// A second one is its helper, which watches the apps for ten seconds.
+for (int i = 0; i < 40 && Copies() > 1; i++)
+{
+    await Task.Delay(500);
+}
+
 Check("one tray only", Copies() == 1, Copies());
 Check("no watts without a battery", TravelModeClient.AverageWatts() is null);
 TravelModeClient.OpenWindow();

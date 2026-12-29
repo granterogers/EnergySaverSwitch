@@ -4,6 +4,10 @@ permissions:
   contents: read
 jobs:
   client:
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ['', 'held shared', 'held unshared']
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -21,5 +25,5 @@ jobs:
           Write-Host "Installing $($setup.Name)"
           Start-Process $setup.FullName /S -Wait
           Start-Sleep 5
-          ./out/Check.exe
+          ./out/Check.exe ${{ matrix.run }}
           exit ($bad + $LASTEXITCODE)
