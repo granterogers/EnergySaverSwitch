@@ -8,6 +8,8 @@ use tm_core::Backend;
 #[cfg(windows)]
 mod display;
 #[cfg(windows)]
+mod gpu;
+#[cfg(windows)]
 mod os;
 #[cfg(windows)]
 mod process;
@@ -25,7 +27,7 @@ mod window;
 mod wmi;
 
 #[cfg(windows)]
-pub use {os::*, update::*, window::*};
+pub use {gpu::graphics_use, os::*, update::*, window::*};
 
 #[cfg(not(windows))]
 mod preview;
@@ -36,6 +38,7 @@ pub use preview::*;
 fn _facade_is_complete() {
     let _: fn() -> Box<dyn Backend> = backend;
     let _: fn() -> Reading = read_battery;
+    let _: fn() -> Option<tm_core::apps::GraphicsUse> = graphics_use;
     let _: fn(&Command) -> bool = send_command;
     let _: fn() -> Vec<u32> = refresh_rates;
     let _: fn() -> Option<String> = effective_power_mode;

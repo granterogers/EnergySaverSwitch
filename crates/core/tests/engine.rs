@@ -500,3 +500,40 @@ fn radios_come_back_when_windows_reports_their_state_late() {
         assert!(r.e.state.journal.is_empty(), "lag {lag}");
     }
 }
+
+#[test]
+fn apps_slow_down_in_the_background_and_recover_in_front() {
+    let mut r = rig();
+    r.c.saving_mut().settings.insert(ProcessEfficiency, Choice::Set(1));
+    let app = |n: &str| Key { setting: ProcessEfficiency, scope: Scope::Device, target: n.into() };
+    let (a, b, own) = (app("1:1:a.exe"), app("2:2:b.exe"), app("3:3:own.exe"));
+    for (k, v) in [(&a, 0), (&b, 0), (&own, 2)] {
+        r.m.set(k, v);
+    }
+    r.go(POWER_SAVING_ID);
+    assert_eq!((r.m.read(&a), r.m.read(&b), r.m.read(&own)), (Ok(1), Ok(1), Ok(2)), "an app's own choice stays");
+    r.m.front.borrow_mut().push(b.target.clone());
+    r.e.rest_apps(&r.m, &r.c).unwrap();
+    assert_eq!((r.m.read(&a), r.m.read(&b)), (Ok(1), Ok(0)), "full speed in front");
+    r.m.front.borrow_mut().clear();
+    let commits = r.m.commits.get();
+    r.e.rest_apps(&r.m, &r.c).unwrap();
+    assert_eq!((r.m.read(&b), r.m.commits.get()), (Ok(1), commits), "slowed again, and no power plan touched");
+    let writes = r.m.writes.get();
+    r.e.rest_apps(&r.m, &r.c).unwrap();
+    assert_eq!(r.m.writes.get(), writes, "nothing new, nothing done");
+    r.reopen(); // even after a crash
+    r.go("normal");
+    assert_eq!((r.m.read(&a), r.m.read(&b), r.m.read(&own)), (Ok(0), Ok(0), Ok(2)));
+    assert!(r.e.state.journal.is_empty());
+}
+
+#[test]
+fn a_rate_the_screen_lacks_is_no_problem() {
+    let mut r = rig();
+    r.c.set_level(4);
+    r.m.fail_write.borrow_mut().insert(RefreshRate, BackendError::Unsupported);
+    let report = r.go(POWER_SAVING_ID);
+    assert_eq!((report.problems(), r.outcome(RefreshRate)), (0, Outcome::Skipped(BackendError::Unsupported)));
+    assert!(!r.e.state.journal.iter().any(|e| e.key.setting == RefreshRate));
+}

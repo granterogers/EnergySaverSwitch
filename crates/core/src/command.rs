@@ -16,6 +16,8 @@ pub enum Command {
     BoostMinutes(u32),
     EndBoost,
     Restore,
+    /// See again which apps use the dedicated graphics chip.
+    Graphics,
     /// Look for a newer version now.
     Update,
     /// Restore and exit, used by the uninstaller.

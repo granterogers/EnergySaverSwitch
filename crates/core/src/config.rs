@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub const CONFIG_VERSION: u32 = 4;
+pub const CONFIG_VERSION: u32 = 5;
 pub const NORMAL_ID: &str = "normal";
 /// Stored in state files since 0.1, so it keeps its first name.
 pub const POWER_SAVING_ID: &str = "endurance";
@@ -70,8 +70,6 @@ pub fn level_name(level: u8) -> &'static str {
 }
 
 /// What each stop changes. Every stop saves at least as much as the one before.
-/// The refresh rate is left out because changing it blanks the screen and asks
-/// for confirmation.
 pub fn level_settings(level: u8) -> BTreeMap<SettingId, Choice> {
     use Choice::*;
     use SettingId::*;
@@ -106,10 +104,17 @@ pub fn level_settings(level: u8) -> BTreeMap<SettingId, Choice> {
             (WifiPowerSaving, Set(3)),
             (WifiRadio, Set(0)),
             (BluetoothRadio, Set(0)),
+            (RefreshRate, AtMost(48)), // an even multiple of film's 24 frames
+            (SchedulingPolicy, Set(4)),
+            (ShortSchedulingPolicy, Set(4)),
+            (ProcessEfficiency, Set(1)),
         ]
         .into(),
     }
 }
+
+/// Offered but off by default, because it can interrupt running work.
+const SLEEP_WHEN_IDLE: (SettingId, Choice) = (SettingId::SleepTimeout, Choice::AtMost(600));
 
 /// One tick box in the panel. It stands for one or more settings.
 pub struct Tick {
@@ -123,10 +128,16 @@ pub const TICKS: &[Tick] = {
         Tick { label: "Turn Bluetooth off", ids: &[BluetoothRadio] },
         Tick { label: "Dim the screen", ids: &[Brightness] },
         Tick { label: "Turn the screen off when idle", ids: &[DisplayTimeout] },
+        Tick { label: "Sleep when idle", ids: &[SleepTimeout] },
+        Tick { label: "Lower the refresh rate", ids: &[RefreshRate] },
         Tick {
             label: "Run slower",
-            ids: &[PowerMode, ProcessorEpp, ProcessorEppClass1, ProcessorBoost, ProcessorMax, ProcessorMaxClass1, PcieLinkPower, WifiPowerSaving],
+            ids: &[
+                PowerMode, ProcessorEpp, ProcessorEppClass1, ProcessorBoost, ProcessorMax, ProcessorMaxClass1, SchedulingPolicy, ShortSchedulingPolicy,
+                PcieLinkPower, WifiPowerSaving,
+            ],
         },
+        Tick { label: "Slow down background apps", ids: &[ProcessEfficiency] },
         Tick { label: "Windows Energy Saver", ids: &[EnergySaverThreshold] },
     ]
 };
@@ -158,7 +169,7 @@ impl Profile {
                     id.is_valid(*v) && !(*id == SettingId::Brightness && *v < 5)
                 }
             };
-            if !ok || *id == SettingId::ProcessEfficiency {
+            if !ok || *id == SettingId::ProcessEfficiency && *c != Choice::Set(1) {
                 return Err(format!("“{}” has a value outside its allowed range.", id.def().name));
             }
         }
@@ -304,6 +315,18 @@ impl Config {
             c.boost_apps.clear();
             c.left_click = LeftClick::Settings;
         }
+        if version < 5 && c.level == MAX_LEVEL {
+            // New savings start ticked. The core choice is part of "Run slower"
+            // and follows its box.
+            use SettingId::*;
+            let slower = TICKS.iter().find(|t| t.ids.contains(&PowerMode)).is_some_and(|t| c.is_ticked(MAX_LEVEL, t));
+            for (id, choice) in level_settings(MAX_LEVEL) {
+                let new = matches!(id, RefreshRate | ProcessEfficiency) || slower && matches!(id, SchedulingPolicy | ShortSchedulingPolicy);
+                if new {
+                    c.saving_mut().settings.insert(id, choice);
+                }
+            }
+        }
         Ok(c)
     }
 
@@ -406,6 +429,7 @@ impl Config {
             let pick = |l| level_settings(l).into_iter().filter(|(id, _)| tick.ids.contains(id)).collect::<Vec<_>>();
             let own = pick(level);
             s.extend(if own.is_empty() { pick(MAX_LEVEL) } else { own });
+            s.extend(Some(SLEEP_WHEN_IDLE).filter(|x| tick.ids.contains(&x.0)));
         }
         self.set_level_profile(level, s);
     }
@@ -440,6 +464,9 @@ pub enum Capability {
 /// Read-only probe of one setting.
 pub fn probe(b: &dyn Backend, id: SettingId) -> Capability {
     use crate::backend::{Key, Scope};
+    if id == SettingId::ProcessEfficiency {
+        return Capability::Available; // whichever apps happen to run
+    }
     let scope = if id.is_scoped() { Scope::Battery } else { Scope::Device };
     let r = b.targets(id).and_then(|t| {
         let target = t.into_iter().next().ok_or(BackendError::Unsupported)?;
@@ -478,6 +505,10 @@ impl Paths {
     }
     pub fn usage(&self) -> PathBuf {
         self.dir.join("usage.json")
+    }
+    /// Which apps use the dedicated graphics chip, while saving is on.
+    pub fn graphics(&self) -> PathBuf {
+        self.dir.join("graphics.json")
     }
     pub fn csv(&self) -> PathBuf {
         self.dir.join("samples.csv")

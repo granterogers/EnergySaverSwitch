@@ -10,12 +10,13 @@ use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 use theme::{bold, palette};
+use tm_core::apps::GraphicsUse;
 use tm_core::battery::{duration_label, Reading, Runtime};
 use tm_core::catalog::{seconds_label, CATALOG};
 use tm_core::command::{Command, PANEL_TITLE as TITLE};
 use tm_core::config::{probe, Capability, Choice, Config, Paths, Theme, Tick, NORMAL_ID, POWER_SAVING_ID, TICKS};
 use tm_core::engine::State;
-use tm_core::{store, SettingId};
+use tm_core::{store, BackendError, SettingId};
 use widgets::*;
 
 const WIDTH: f32 = 380.0;
@@ -36,6 +37,8 @@ struct Live {
     reading: Reading,
     average_mw: Option<u32>,
     on: bool,
+    /// Apps on the dedicated graphics chip, while saving is on.
+    graphics: Option<GraphicsUse>,
 }
 enum Ask {
     Refresh,
@@ -56,6 +59,7 @@ struct App {
     shown: (f32, f32),
     had_focus: bool,
     last_ask: Instant,
+    last_look: Option<Instant>,
     ask: Sender<Ask>,
     facts: Receiver<Fact>,
 }
@@ -67,11 +71,18 @@ fn worker(paths: Paths, ctx: egui::Context, asks: Receiver<Ask>, tx: Sender<Fact
     };
     let live = || {
         let state: State = store::load(&paths.state()).ok().flatten().unwrap_or_default();
-        Fact::Live(Box::new(Live { reading: tm_win::read_battery(), average_mw: tm_win::average_mw(), on: state.active != NORMAL_ID }))
+        let on = state.active != NORMAL_ID;
+        let graphics = if tm_win::is_simulated() { tm_win::graphics_use() } else { GraphicsUse::load(&paths.graphics()) };
+        let graphics = graphics.filter(|g| on && !g.apps.is_empty());
+        Fact::Live(Box::new(Live { reading: tm_win::read_battery(), average_mw: tm_win::average_mw(), on, graphics }))
     };
     send(live());
     let b = tm_win::backend();
-    send(Fact::Capabilities(CATALOG.iter().map(|d| (d.id, probe(&*b, d.id))).collect()));
+    let mut can: HashMap<_, _> = CATALOG.iter().map(|d| (d.id, probe(&*b, d.id))).collect();
+    if !tm_win::refresh_rates().iter().any(|hz| *hz <= 48) {
+        can.insert(SettingId::RefreshRate, Capability::Unavailable(BackendError::Unsupported));
+    }
+    send(Fact::Capabilities(can));
     drop(b);
     for a in asks {
         if let Ask::Send(c) = a {
@@ -91,7 +102,8 @@ fn detail(c: &Config, tick: &Tick) -> String {
     match (id, c.saving().settings.get(&id)) {
         (SettingId::Brightness, Some(Choice::ReduceBy(v))) => format!("by {v}%"),
         (SettingId::Brightness, Some(v)) => format!("to {}%", v.amount()),
-        (SettingId::DisplayTimeout, Some(v)) => format!("after {}", seconds_label(v.amount())),
+        (SettingId::RefreshRate, Some(v)) => format!("to {} Hz", v.amount()),
+        (SettingId::DisplayTimeout | SettingId::SleepTimeout, Some(v)) => format!("after {}", seconds_label(v.amount())),
         _ => String::new(),
     }
 }
@@ -125,6 +137,7 @@ impl App {
             shown: (0.0, 0.0),
             had_focus: false,
             last_ask: Instant::now(),
+            last_look: None,
             ask,
             facts,
         }
@@ -228,7 +241,17 @@ impl App {
         let line = |y: f32, s: &str, f: FontId, c: Color32| {
             ui.painter().text(pos2(bar.left() + EDGE, middle + y), egui::Align2::LEFT_CENTER, s, f, c);
         };
-        line(-10.0, if on { "Power saving" } else { "Normal" }, bold(20.0), text);
+        let note = self.live.graphics.as_ref().filter(|_| on);
+        // Room for a third line below the other two.
+        let up = 9.0 * ui.ctx().animate_bool_with_time(egui::Id::unique("note"), note.is_some(), 0.2);
+        if let Some(g) = note {
+            let text = format!("{} chip in use by {}", g.chip, g.names(2));
+            let mut job = egui::text::LayoutJob::simple_singleline(text, theme::medium(12.5), Color32::WHITE);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(bar.width() - 2.0 * EDGE);
+            let galley = ui.painter().layout_job(job);
+            ui.painter().galley(pos2(bar.left() + EDGE, middle + 29.0 - galley.size().y / 2.0), galley, Color32::WHITE);
+        }
+        line(-10.0 - up, if on { "Power saving" } else { "Normal" }, bold(20.0), text);
         let r = &self.live.reading;
         let battery = match (r.percent, r.runtime_from(self.live.average_mw, self.config.reserve_percent)) {
             (Some(v), Runtime::Estimate { minutes, .. }) => format!("{v}% battery, {} left", duration_label(minutes)),
@@ -237,15 +260,15 @@ impl App {
             _ => String::new(),
         };
         match &self.problem {
-            Some(s) => line(13.0, s, theme::medium(12.5), p.alert.lerp_to_gamma(Color32::WHITE, t)),
-            None => line(13.0, &battery, FontId::proportional(13.0), small),
+            Some(s) => line(13.0 - up, s, theme::medium(12.5), p.alert.lerp_to_gamma(Color32::WHITE, t)),
+            None => line(13.0 - up, &battery, FontId::proportional(13.0), small),
         }
-        let toggle = Rect::from_center_size(pos2(bar.right() - EDGE - 32.0, middle), vec2(64.0, 34.0));
+        let toggle = Rect::from_center_size(pos2(bar.right() - EDGE - 32.0, middle - up), vec2(64.0, 34.0));
         let ready = self.loaded;
         if ui.add_enabled_ui(ready, |ui| switch(ui, toggle, on, t)).inner.clicked() {
             self.set(!on);
         }
-        let cog = Rect::from_center_size(pos2(toggle.left() - 32.0, middle), vec2(36.0, 36.0));
+        let cog = Rect::from_center_size(pos2(toggle.left() - 32.0, middle - up), vec2(36.0, 36.0));
         if gear(ui, cog, self.open, rolled, small).clicked() {
             self.open = !self.open;
         }
@@ -289,6 +312,11 @@ impl eframe::App for App {
         if self.last_ask.elapsed() >= every {
             self.last_ask = Instant::now();
             let _ = self.ask.send(Ask::Refresh);
+        }
+        // Quitting an app should show here, but each look can wake the chip.
+        if self.live.on && self.want.is_none() && self.last_look.is_none_or(|t| t.elapsed() > Duration::from_secs(20)) {
+            self.last_look = Some(Instant::now());
+            self.send(Command::Graphics);
         }
         ctx.request_repaint_after(every);
     }

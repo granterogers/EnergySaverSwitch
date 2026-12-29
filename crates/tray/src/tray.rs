@@ -13,7 +13,8 @@ use std::sync::{Arc, Mutex};
 use tm_core::battery::{duration_label, tooltip, Estimator, Reading, Runtime, Usage};
 use tm_core::command::{Command, AVERAGE_TAG, MESSAGE_TAG, PANEL_TITLE, WINDOW_CLASS};
 use tm_core::update::{EVERY_SECONDS, RETRY_SECONDS};
-use tm_core::config::{Config, LeftClick, Paths, NORMAL_ID};
+use tm_core::apps::GraphicsUse;
+use tm_core::config::{Config, LeftClick, Paths, Profile, NORMAL_ID};
 use tm_core::engine::{now, Engine, Intent, Outcome, Report, State};
 use tm_core::icon::Mark;
 use tm_core::rules::{watched_apps, Automation, Facts};
@@ -26,16 +27,19 @@ use windows::Win32::System::Power::RegisterPowerSettingNotification;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::SystemServices::{GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING};
 use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessInformation, ProcessPowerThrottling, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_DONE: u32 = WM_APP + 2;
 const WM_UPDATE: u32 = WM_APP + 3;
+const WM_GRAPHICS: u32 = WM_APP + 4;
 const RETRIES: u8 = 20;
 const TIMER_SAMPLE: usize = 1;
 const TIMER_BOOST: usize = 2;
 const TIMER_DISPLAY: usize = 3;
+const TIMER_FRONT: usize = 4;
 
 #[derive(Clone, Debug)]
 enum Job {
@@ -52,6 +56,10 @@ enum Job {
     Boost(Option<u64>, Option<String>),
     EndBoost,
     RevertDisplay,
+    /// Remember a refresh rate the user is happy with.
+    KeepDisplay(u32),
+    /// Another app came to the front, or new ones may have started.
+    RestApps,
     /// Restore and exit. The flag says whether to report problems in a window.
     Quit(bool),
 }
@@ -90,6 +98,9 @@ struct App {
     next_check: u64,
     /// Downloaded and waiting for a quiet moment.
     ready: Option<update::Ready>,
+    /// Tells us when another app comes to the front, while that matters.
+    front: Option<HWINEVENTHOOK>,
+    looking: bool,
 }
 
 thread_local! {
@@ -126,13 +137,19 @@ fn execute(e: &mut Engine, b: &dyn Backend, c: &Config, job: &Job) -> std::io::R
         Job::Boost(until, app) => e.start_boost(b, *until, app.clone()),
         Job::EndBoost => e.end_boost(b, c),
         Job::RevertDisplay => e.revert_setting(b, SettingId::RefreshRate),
+        Job::KeepDisplay(hz) => {
+            e.state.confirmed_hz = *hz;
+            e.save().map(|()| Report::default())
+        }
+        Job::RestApps => e.rest_apps(b, c),
     }
 }
 
 impl App {
     fn submit(&mut self, job: Job) {
         // Repeated refreshes add nothing.
-        if matches!(job, Job::Refresh) && self.queue.iter().any(|j| matches!(j, Job::Refresh)) {
+        let twice = |j: &Job| matches!((&job, j), (Job::Refresh, Job::Refresh) | (Job::RestApps, Job::RestApps));
+        if self.queue.iter().any(twice) {
             return;
         }
         self.queue.push_back(job);
@@ -202,6 +219,58 @@ impl App {
                     self.notify("Could not check for updates", &e.to_string(), true);
                 }
             }
+        }
+    }
+
+    /// Looks at the dedicated graphics chip in a helper process: doing it here
+    /// would load graphics drivers into a program that runs all day.
+    fn look_at_graphics(&mut self, tell: bool) {
+        if self.looking || self.state.active == NORMAL_ID {
+            return;
+        }
+        self.looking = true;
+        let hwnd = self.hwnd.0 as isize;
+        std::thread::spawn(move || {
+            let ok = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--graphics").status()).is_ok_and(|s| s.success());
+            unsafe {
+                let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_GRAPHICS, WPARAM(usize::from(tell && ok)), LPARAM(0));
+            }
+        });
+    }
+
+    fn looked_at_graphics(&mut self, tell: bool) {
+        self.looking = false;
+        if self.state.active == NORMAL_ID {
+            let _ = std::fs::remove_file(self.paths.graphics()); // switched off meanwhile
+            return;
+        }
+        if let Some(g) = GraphicsUse::load(&self.paths.graphics()).filter(|g| tell && self.config.notify_on_switch && !g.apps.is_empty()) {
+            let title = format!("Apps are using the {} chip", g.chip);
+            self.notify(&title, &format!("{}. It drains the battery while they do. Close any you do not need.", g.names(3)), false);
+        }
+    }
+
+    /// Whether this mode slows apps that are in the background.
+    fn rests_apps(&self) -> bool {
+        let slows = |p: &Profile| p.settings.contains_key(&SettingId::ProcessEfficiency) || !p.efficient_apps.is_empty();
+        self.state.active != NORMAL_ID && self.config.profile(&self.state.active).is_some_and(slows)
+    }
+
+    /// Windows calls us when another app comes to the front, so no polling.
+    fn watch_front(&mut self) {
+        match (self.rests_apps(), self.front) {
+            (true, None) => {
+                let h = unsafe { SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(front_changed), 0, 0, WINEVENT_OUTOFCONTEXT) };
+                self.front = (!h.is_invalid()).then_some(h);
+            }
+            (false, Some(h)) => {
+                unsafe {
+                    let _ = UnhookWinEvent(h);
+                    let _ = KillTimer(Some(self.hwnd), TIMER_FRONT);
+                }
+                self.front = None;
+            }
+            _ => {}
         }
     }
 
@@ -329,7 +398,7 @@ impl App {
     /// Sample rarely, and even less on external power.
     fn schedule(&self) {
         let polls = self.config.rules.iter().any(|r| r.enabled)
-            || self.config.profile(&self.state.active).is_some_and(|p| !p.efficient_apps.is_empty())
+            || self.rests_apps()
             || self.state.boost.as_ref().is_some_and(|b| b.until_app_closes.is_some());
         let secs = match self.reading.on_external_power {
             Some(false) => self.config.sample_seconds,
@@ -381,15 +450,6 @@ impl App {
         }
     }
 
-    /// Apps started after the profile was applied still need efficiency mode.
-    fn find_new_apps(&mut self) {
-        let Some(p) = self.config.profile(&self.state.active) else { return };
-        let known = |t: &String| self.state.journal.iter().any(|e| e.key.target == *t) || self.state.last_report.0.iter().any(|l| l.key.target == *t);
-        if !self.busy && p.efficient_apps.iter().flat_map(|a| tm_win::process_targets(a)).any(|t| !known(&t)) {
-            self.submit(Job::Refresh);
-        }
-    }
-
     fn outstanding(&self) -> bool {
         self.state.active == NORMAL_ID && self.state.unresolved() > 0 && self.retries > 0
     }
@@ -401,7 +461,9 @@ impl App {
             self.submit(Job::Refresh);
         }
         self.automate();
-        self.find_new_apps();
+        if !self.busy && self.rests_apps() {
+            self.submit(Job::RestApps); // apps that started or fell silent since
+        }
         if let Some(app) = self.state.boost.as_ref().and_then(|b| b.until_app_closes.clone()) {
             if !self.busy && !tm_win::running_names().contains(&app.to_ascii_lowercase()) {
                 self.submit(Job::EndBoost);
@@ -457,6 +519,7 @@ impl App {
             Command::BoostMinutes(m) => self.submit(Job::Boost((m > 0).then(|| now() + u64::from(m.min(1440)) * 60), None)),
             Command::EndBoost => self.submit(Job::EndBoost),
             Command::Restore => self.choose(NORMAL_ID.into()),
+            Command::Graphics => self.look_at_graphics(false),
             Command::Update if update::installed() => self.check_for_update(true),
             Command::Update => self.notify("This copy does not update itself", "Only the installed version does.", false),
             Command::RestoreAndQuit => self.submit(Job::Quit(false)),
@@ -486,7 +549,10 @@ fn finished(done: Done) {
         });
     }
     with(|a| {
-        a.update_icon(NIM_MODIFY);
+        if !matches!(job, Job::RestApps) {
+            a.update_icon(NIM_MODIFY);
+        }
+        a.watch_front();
         a.schedule();
     });
     let report = match result {
@@ -532,6 +598,11 @@ fn finished(done: Done) {
                     };
                     a.notify(&title, text, false);
                 }
+                if a.state.active == NORMAL_ID {
+                    let _ = std::fs::remove_file(a.paths.graphics());
+                } else {
+                    a.look_at_graphics(true);
+                }
             });
         }
         Job::Edited(_) if report.problems() > 0 => {
@@ -539,9 +610,13 @@ fn finished(done: Done) {
         }
         _ => {}
     }
-    let display_changed = report.0.iter().any(|l| l.key.setting == SettingId::RefreshRate && matches!(l.outcome, Outcome::Applied(_)));
-    if display_changed && !confirm_display() {
-        with(|a| a.submit(Job::RevertDisplay));
+    let new_rate = report.0.iter().find_map(|l| match l.outcome {
+        Outcome::Applied(hz) if l.key.setting == SettingId::RefreshRate => Some(hz),
+        _ => None,
+    });
+    if let Some(hz) = new_rate.filter(|hz| with(|a| a.state.confirmed_hz) != Some(*hz)) {
+        let job = if confirm_display() { Job::KeepDisplay(hz) } else { Job::RevertDisplay };
+        with(|a| a.submit(job));
     }
     with(|a| {
         a.next();
@@ -666,6 +741,14 @@ unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
     Ok(())
 }
 
+/// Runs on our own thread, between messages. Waits a moment because switching
+/// windows passes through several of them.
+unsafe extern "system" fn front_changed(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    with(|a| {
+        SetTimer(Some(a.hwnd), TIMER_FRONT, 250, None);
+    });
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_TRAY => {
@@ -703,8 +786,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with(|a| a.checked(c));
             LRESULT(0)
         }
+        WM_GRAPHICS => {
+            with(|a| a.looked_at_graphics(wp.0 != 0));
+            LRESULT(0)
+        }
         WM_TIMER => {
             match wp.0 {
+                TIMER_FRONT => {
+                    let _ = KillTimer(Some(hwnd), TIMER_FRONT);
+                    with(|a| {
+                        if a.rests_apps() {
+                            a.submit(Job::RestApps);
+                        }
+                    });
+                }
                 TIMER_BOOST => {
                     with(|a| {
                         if !a.busy && a.state.boost.as_ref().and_then(|b| b.until).is_some_and(|t| now() >= t) {
@@ -893,6 +988,8 @@ unsafe fn window(paths: Paths, engine: Engine, config: Config, config_error: Opt
         checking: false,
         next_check: now() + 60,
         ready: None,
+        front: None,
+        looking: false,
         paths,
     };
     app.sample();

@@ -3,7 +3,8 @@ use std::process::ExitCode;
 use tm_core::catalog::CATALOG;
 use tm_core::command::Command;
 use tm_core::config::{probe, Capability, Config, Paths, POWER_SAVING_ID};
-use tm_core::engine::{Engine, Intent, Outcome, Report};
+use tm_core::engine::{Engine, Intent, Line, Outcome, Report};
+use tm_core::SettingId;
 
 const HELP: &str = "Travel Mode
 
@@ -11,6 +12,7 @@ const HELP: &str = "Travel Mode
   travelmode --on            Switch Power Saving on
   travelmode --restore       Switch it off and put the original settings back
   travelmode --status        Show what this computer supports. Changes nothing.
+  travelmode --graphics      Name the apps using the second graphics chip
   travelmode --update        Look for a new version now
   travelmode --quit          Restore and stop the tray icon
   travelmode --uninstall     Restore, stop the tray icon and remove the sign-in entry
@@ -20,7 +22,8 @@ failed. Settings this computer does not support are skipped, not failures.";
 
 pub fn describe(r: &Report) -> String {
     let mut lines: Vec<String> = Vec::new();
-    for l in &r.0 {
+    let app = |l: &&Line| l.key.setting == SettingId::ProcessEfficiency;
+    for l in r.0.iter().filter(|l| !app(l)) {
         let s = l.key.setting;
         let text = match &l.outcome {
             Outcome::Applied(v) => format!("set to {}", s.describe(*v)),
@@ -38,6 +41,17 @@ pub fn describe(r: &Report) -> String {
         };
         lines.push(format!("{}{scope}: {text}", s.def().name));
     }
+    // One line per app would bury the rest.
+    let count = |f: fn(&Outcome) -> bool| r.0.iter().filter(app).filter(|l| f(&l.outcome)).count();
+    for (n, text) in [
+        (count(|o| matches!(o, Outcome::Applied(_))), "slowed down"),
+        (count(|o| matches!(o, Outcome::Restored(_))), "back to normal"),
+        (count(|o| matches!(o, Outcome::Unresolved(_))), "NOT RESTORED"),
+    ] {
+        if n > 0 {
+            lines.push(format!("Background apps: {n} {text}"));
+        }
+    }
     lines.join("\n")
 }
 
@@ -46,12 +60,17 @@ fn direct(id: &str) -> std::io::Result<Report> {
     let paths = Paths::discover();
     let config = Config::load(&paths.config()).unwrap_or_default();
     let mut engine = Engine::open(paths.state())?;
-    let profile = match id {
-        "normal" => None,
-        _ => Some(config.saving()),
-    };
+    let mut profile = (id != "normal").then(|| config.saving().clone());
+    if let Some(p) = &mut profile {
+        // Without the tray nobody can ask about a new refresh rate, and nobody
+        // notices when another app comes to the front.
+        if engine.state.confirmed_hz != p.settings.get(&SettingId::RefreshRate).map_or(0, |c| c.amount()) {
+            p.settings.remove(&SettingId::RefreshRate);
+        }
+        p.settings.remove(&SettingId::ProcessEfficiency);
+    }
     engine.state.boost = None;
-    engine.activate(&*tm_win::backend(), profile, Intent::Explicit)
+    engine.activate(&*tm_win::backend(), profile.as_ref(), Intent::Explicit)
 }
 
 fn finish(r: std::io::Result<Report>) -> ExitCode {
@@ -114,6 +133,25 @@ fn uninstall() -> ExitCode {
     code
 }
 
+/// Helper for the tray, which reads the file. Other people get the names too.
+fn graphics() -> ExitCode {
+    let found = tm_win::graphics_use();
+    let path = Paths::discover().graphics();
+    let saved = match &found {
+        Some(g) => g.save(&path).is_ok(),
+        None => {
+            let _ = std::fs::remove_file(path);
+            true
+        }
+    };
+    match found {
+        Some(g) if g.apps.is_empty() => println!("No app is using the {} chip.", g.chip),
+        Some(g) => println!("Using the {} chip: {}", g.chip, g.apps.join(", ")),
+        None => println!("This computer has no second graphics chip, or Windows does not say what uses it."),
+    }
+    ExitCode::from(if saved { 0 } else { 2 })
+}
+
 fn status() -> ExitCode {
     let b = tm_win::backend();
     println!("Travel Mode {}", env!("CARGO_PKG_VERSION"));
@@ -170,6 +208,7 @@ pub fn run(args: &[String]) -> ExitCode {
             println!("{}", if sent { "Checking. The answer appears as a notification." } else { "Start Travel Mode first." });
             ExitCode::from(if sent { 0 } else { 2 })
         }
+        ["--graphics"] => graphics(),
         ["--quit"] => quit(),
         ["--uninstall"] => uninstall(),
         _ => {

@@ -55,7 +55,7 @@ impl Backend for Windows {
             Mechanism::MonitorBrightness => self.wmi()?.displays(),
             Mechanism::DisplayMode => display::internal().map(|_| vec!["internal".into()]).map_err(|_| BackendError::Unsupported),
             Mechanism::Radio => radio::names(id),
-            Mechanism::ProcessQos => Ok(vec![]),
+            Mechanism::ProcessQos => Ok(process::background()),
         }
     }
     fn read(&self, k: &Key) -> Result<u32, BackendError> {
@@ -202,8 +202,4 @@ pub fn set_autostart(on: bool) -> std::io::Result<()> {
         }
     };
     r.ok().map_err(|e| std::io::Error::other(e.message()))
-}
-/// Journal identifiers for running instances of an app.
-pub fn process_targets(exe: &str) -> Vec<String> {
-    if tm_core::catalog::is_protected_process(exe) { vec![] } else { process::find(exe) }
 }

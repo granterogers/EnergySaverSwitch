@@ -10,6 +10,10 @@ pub fn read_battery() -> Reading {
     r.energy_saver = Some(false);
     r
 }
+pub fn graphics_use() -> Option<tm_core::apps::GraphicsUse> {
+    let apps = ["GlobalAutocorrect-AI", "VoiceDictation", "Photo Studio"].map(String::from).into();
+    Some(tm_core::apps::GraphicsUse { chip: "NVIDIA".into(), apps })
+}
 pub fn send_command(_: &Command) -> bool {
     false
 }

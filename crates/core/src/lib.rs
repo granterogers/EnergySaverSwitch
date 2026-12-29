@@ -1,6 +1,7 @@
 //! Platform-independent heart of Travel Mode: profiles, the restoration
 //! journal, runtime estimation and automation rules. No Windows calls live
 //! here, so every behaviour can be tested deterministically.
+pub mod apps;
 pub mod backend;
 pub mod battery;
 pub mod catalog;

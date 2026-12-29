@@ -91,9 +91,14 @@ const CONFIRM_SECONDS: usize = 15;
 /// Ask whether a display change looks right. No answer means no.
 pub fn confirm_display() -> bool {
     unsafe extern "system" fn tick(hwnd: HWND, msg: TASKDIALOG_NOTIFICATIONS, wp: WPARAM, _: LPARAM, _: isize) -> windows::core::HRESULT {
+        if msg == TDN_CREATED {
+            // Nobody asked for this window, so make sure it is seen.
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            let _ = SetForegroundWindow(hwnd);
+        }
         if msg == TDN_TIMER {
             let left = CONFIRM_SECONDS.saturating_sub(wp.0 / 1000);
-            let t = HSTRING::from(format!("Reverting in {left} seconds."));
+            let t = HSTRING::from(format!("Its refresh rate is lower now, which saves power.\n\nGoing back in {left} seconds."));
             SendMessageW(hwnd, TDM_SET_ELEMENT_TEXT.0 as u32, Some(WPARAM(TDE_CONTENT.0 as usize)), Some(LPARAM(t.as_ptr() as isize)));
             if left == 0 {
                 SendMessageW(hwnd, TDM_CLICK_BUTTON.0 as u32, Some(WPARAM(IDNO.0 as usize)), None);
@@ -106,8 +111,8 @@ pub fn confirm_display() -> bool {
         dwFlags: TDF_CALLBACK_TIMER | TDF_ALLOW_DIALOG_CANCELLATION,
         dwCommonButtons: TDCBF_YES_BUTTON | TDCBF_NO_BUTTON,
         pszWindowTitle: w!("Travel Mode"),
-        pszMainInstruction: w!("Keep the new refresh rate?"),
-        pszContent: w!("Reverting in 15 seconds."),
+        pszMainInstruction: w!("Does the screen still look right?"),
+        pszContent: w!("Its refresh rate is lower now, which saves power.\n\nGoing back in 15 seconds."),
         nDefaultButton: IDNO.0,
         pfCallback: Some(tick),
         ..Default::default()

@@ -21,6 +21,11 @@ The window draws with DirectX 12 and asks for the integrated GPU, so opening it 
 - **One value per setting, two power sources.** Power Saving applies to battery and external power, or to battery only. Portable power mode overrides the second choice.
 - **"At most" is the default for brightness and timeouts**, so it never makes a screen brighter or a timeout longer.
 
+- **Slower background apps** use Windows efficiency mode (EcoQoS). Left alone: the app in front, apps with an active sound stream, every process belonging to either, everything in the Windows folder, protected and Dell processes, and anything with more rights than Travel Mode. An app that sets its own mode keeps it. Windows announces a change of the app in front, so there is no polling for that. New apps are picked up with the battery sample.
+- **Refresh rate.** 48 Hz if the panel offers it. The first time, a dialog asks whether the screen looks right and goes back after 15 seconds without an answer. The confirmed rate is remembered.
+- **Efficient cores first** sets `SCHEDPOLICY` and `SHORTSCHEDPOLICY` to "prefer efficient processors". The tests compare their identifiers with `powercfg /aliases`.
+- **Sleep when idle** is off by default because it interrupts downloads and long jobs.
+
 ## Restoration
 
 1. Read all originals. 2. Save them with the intended values and flush to disk. 3. Change. 4. Read back. 5. Save the outcome.
@@ -35,12 +40,12 @@ This is best effort across several Windows interfaces, not an atomic transaction
 |---|---|
 | Disabling a GPU, or power caps | Can break displays, docks and running work |
 | Changing another app's GPU | No official interface. Use Windows Settings. |
-| GPU monitoring in the background | Can keep the GPU awake. Runs only on request. |
+| Constant GPU monitoring | Can keep the GPU awake. A helper process looks once when saving is switched on, and every 20 seconds while the window is open. |
 | Dell, Lenovo and other thermal modes, keyboard backlight | No public interface verified for the target model |
 | HDR, dynamic refresh rate, content brightness, colour theme | Use Windows Settings |
 | External display brightness | Needs DDC/CI, which is unreliable through docks |
 | Detecting a power bank or USB-C wattage | No documented interface for ordinary apps. Shown as "source type unknown". |
-| Pausing or closing apps | Risks losing work. Efficiency mode is offered instead. |
+| Pausing or closing apps | Risks losing work. Efficiency mode is used instead. |
 | OmniCorrect integration | Its configuration interface has not been examined. The general advice is on the Graphics page. |
 | MSR, undervolting, drivers, elevation | Out of scope by requirement |
 
@@ -59,6 +64,6 @@ With a simulated laptop: a crash before every single write, denied, unsupported 
 
 On one physical Windows 11 laptop: reading every supported setting, and and, with version 0.1, changing and restoring power mode, screen timeout and brightness.
 
-**Not verified:** changing the refresh rate or radios, Energy Saver and the processor preferences, battery drain readings and runtime, Modern Standby, GPU figures on a hybrid laptop, coexistence with Dell Optimizer, whether processor preferences take effect while a power mode other than Balanced is chosen, and **any energy saving**. The default settings are a starting point, not a measured optimum. [Testing](testing.md) covers how to settle these.
+**Not verified:** changing the refresh rate or radios, whether the efficient-core preference or slower background apps save anything, Energy Saver and the processor preferences, battery drain readings and runtime, Modern Standby, GPU figures on a hybrid laptop, coexistence with Dell Optimizer, whether processor preferences take effect while a power mode other than Balanced is chosen, and **any energy saving**. The default settings are a starting point, not a measured optimum. [Testing](testing.md) covers how to settle these.
 - **Updates.** The installed copy reads `download/latest.json` on the default branch, compares versions, and checks the installer's SHA-256 before running it. It installs only while nothing is changed and no window is open. Whoever can push to this repository can therefore run code on every computer with Travel Mode, so protect the account with two-factor sign-in. Releases are offered by `packaging/publish.py`, only after the Windows tests pass.
 - **Radios follow late.** Windows confirms a Wi-Fi or Bluetooth switch before the radio reports its new state. Version 0.6 took that for a refusal and dropped the record of the original, so the radio stayed off. The record now stays, the switch is repeated until Windows reports it, and the tray keeps retrying after Off.

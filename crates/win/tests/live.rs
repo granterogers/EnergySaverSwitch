@@ -38,6 +38,14 @@ fn real_windows() {
     println!("plan {:?}, effective {:?}, battery {:?}", tm_win::active_scheme(), tm_win::effective_power_mode(), tm_win::read_battery());
     println!("rates {:?}", tm_win::refresh_rates());
 
+    // Identifiers that Microsoft documents only by name.
+    let names = Command::new("powercfg").arg("/aliases").output().unwrap();
+    let names = String::from_utf8_lossy(&names.stdout).to_lowercase();
+    for (id, alias) in [("93b8b6dc-0698-4d1c-9ee4-0644e900c85d", "schedpolicy"), ("bae08b81-2d5e-4688-ad6a-13243356654b", "shortschedpolicy")] {
+        assert!(names.lines().any(|l| l.split_whitespace().eq([id, alias])), "{alias}\n{names}");
+    }
+    println!("graphics {:?}", tm_win::graphics_use());
+
     // These exist on every supported Windows version.
     for id in [PowerMode, DisplayTimeout, ProcessorMax, ProcessorEpp, SleepTimeout, EnergySaverThreshold] {
         assert_eq!(probe(&*b, id), Capability::Available, "{id:?}");

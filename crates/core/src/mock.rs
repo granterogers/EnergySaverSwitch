@@ -21,6 +21,8 @@ pub struct Mock {
     /// A switched radio reports its old state this many more times.
     pub radio_lag: Cell<u32>,
     stale: RefCell<BTreeMap<Key, (u32, u32)>>,
+    /// Apps in use, which are not offered for slowing down.
+    pub front: RefCell<Vec<String>>,
     pub apps: RefCell<Vec<(String, String)>>,
     /// Panic after this many writes, to simulate a crash.
     pub crash_after: Cell<Option<u32>>,
@@ -41,6 +43,8 @@ impl Mock {
             (SettingId::ProcessorMaxClass1, 100, 100),
             (SettingId::ProcessorMin, 5, 5),
             (SettingId::ProcessorBoost, 3, 2),
+            (SettingId::SchedulingPolicy, 5, 5),
+            (SettingId::ShortSchedulingPolicy, 5, 5),
             (SettingId::PcieLinkPower, 2, 1),
             (SettingId::UsbSelectiveSuspend, 1, 1),
             (SettingId::WifiPowerSaving, 2, 0),
@@ -80,7 +84,7 @@ impl Mock {
 
 impl Backend for Mock {
     fn targets(&self, id: SettingId) -> Result<Vec<String>, BackendError> {
-        let mut t: Vec<String> = self.values.borrow().keys().filter(|k| k.setting == id).map(|k| k.target.clone()).collect();
+        let mut t: Vec<String> = self.values.borrow().keys().filter(|k| k.setting == id && !self.front.borrow().contains(&k.target)).map(|k| k.target.clone()).collect();
         t.dedup();
         if t.is_empty() { Err(BackendError::Unsupported) } else { Ok(t) }
     }

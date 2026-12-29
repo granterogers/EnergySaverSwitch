@@ -13,6 +13,8 @@ pub enum SettingId {
     ProcessorBoost,
     ProcessorCooling,
     CoreParkingMin,
+    SchedulingPolicy,
+    ShortSchedulingPolicy,
     PcieLinkPower,
     DisplayTimeout,
     AdaptiveBrightness,
@@ -86,6 +88,14 @@ pub const POWER_MODES: &[(u32, &str)] = &[
     (2, "Best performance"),
 ];
 const ON_OFF: &[(u32, &str)] = &[(0, "Off"), (1, "On")];
+const CORES: &[(u32, &str)] = &[
+    (0, "All cores"),
+    (1, "Performance cores only"),
+    (2, "Performance cores first"),
+    (3, "Efficient cores only"),
+    (4, "Efficient cores first"),
+    (5, "Automatic"),
+];
 const DISPLAY_SECS: &[u32] = &[30, 60, 120, 180, 300, 600, 900, 1800, 0];
 const SLEEP_SECS: &[u32] = &[120, 180, 300, 600, 900, 1800, 3600, 7200, 14400, 0];
 
@@ -132,6 +142,12 @@ pub static CATALOG: &[SettingDef] = &[
     def!(CoreParkingMin, Processor, "Minimum active cores", Kind::Percent(0, 100, 10),
         Mechanism::Scheme(CPU, 0x0cc5b647_c1df_4637_891a_dec35c318583),
         "Share of cores kept awake. Windows normally manages this well, so leave it unchanged unless you have measured a benefit."),
+    def!(SchedulingPolicy, Processor, "Cores for long tasks", Kind::Options(CORES),
+        Mechanism::Scheme(CPU, 0x93b8b6dc_0698_4d1c_9ee4_0644e900c85d),
+        "Which core type hybrid processors use first for longer work. Has no effect on processors with a single core type."),
+    def!(ShortSchedulingPolicy, Processor, "Cores for short tasks", Kind::Options(CORES),
+        Mechanism::Scheme(CPU, 0xbae08b81_2d5e_4688_ad6a_13243356654b),
+        "The same choice for short bursts of work."),
     def!(PcieLinkPower, Peripherals, "PCI Express link power", Kind::Options(&[(0, "Off"), (1, "Moderate savings"), (2, "Maximum savings")]),
         Mechanism::Scheme(0x501a4d13_42af_4429_9fd1_a8218c268e20, 0xee12f906_d277_404b_b6da_e5fa1a576df5),
         "Lets idle internal links, such as storage and graphics, rest. Adds a very small delay when they wake."),
@@ -164,7 +180,7 @@ pub static CATALOG: &[SettingDef] = &[
         "Built-in display only. A limit never raises a screen that is already dimmer."),
     def!(RefreshRate, Display, "Refresh rate", Kind::RefreshRate,
         Mechanism::DisplayMode,
-        "Built-in display only, limited to rates it reports at the current resolution. You confirm the change or it reverts after 15 seconds."),
+        "Built-in display only, limited to rates it reports at the current resolution. You confirm a new rate once, or it reverts after 15 seconds."),
     def!(WifiRadio, Connectivity, "Wi-Fi", Kind::Options(ON_OFF), Mechanism::Radio,
         "Turning Wi-Fi off disconnects calls, VPN and sync. Power Saving leaves it alone unless you choose otherwise."),
     def!(BluetoothRadio, Connectivity, "Bluetooth", Kind::Options(ON_OFF), Mechanism::Radio,
@@ -172,7 +188,7 @@ pub static CATALOG: &[SettingDef] = &[
     def!(MobileRadio, Connectivity, "Mobile broadband", Kind::Options(ON_OFF), Mechanism::Radio,
         "For laptops with a built-in cellular modem."),
     def!(ProcessEfficiency, Background, "App efficiency mode", Kind::Internal, Mechanism::ProcessQos,
-        "Asks Windows to run chosen background apps on efficient cores and clock speeds."),
+        "Asks Windows to run background apps on efficient cores and clock speeds. The app in front and apps playing sound are left alone."),
 ];
 
 impl SettingId {

@@ -3,7 +3,8 @@
 A Windows 11 tray utility with one job: save as much power as you choose, then put your own settings back.
 
 - **Left-click the tray icon** for one switch: Normal or Power saving.
-- **The gear** rolls up tick boxes for what the switch does: Wi-Fi off, Bluetooth off, a dimmer screen and so on.
+- **The gear** rolls up tick boxes for what the switch does: Wi-Fi off, Bluetooth off, a dimmer screen, slower background apps and so on. Sleep when idle starts unticked.
+- **Two graphics chips?** While it is on, it names the apps using the second one, because they can keep it awake. It never closes them.
 - **Films keep playing.** The screen stays on while a video player asks for it.
 - **Your settings come back.** Every original is saved before anything changes, and survives crashes and restarts. Changes you make yourself while travelling are kept.
 - **Works on a power bank.** It saves energy when plugged in too.

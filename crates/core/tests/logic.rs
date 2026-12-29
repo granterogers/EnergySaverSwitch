@@ -224,7 +224,7 @@ fn config_round_trip_repair_and_version_guard() {
     assert_eq!(Config::load(&path).unwrap(), c);
     std::fs::write(&path, r#"{"sample_seconds":1,"default_travel":"ghost"}"#).unwrap();
     let old = Config::load(&path).unwrap();
-    assert_eq!((old.version, old.profiles.len(), old.sample_seconds), (4, 1, 10));
+    assert_eq!((old.version, old.profiles.len(), old.sample_seconds), (5, 1, 10));
     std::fs::write(&path, r#"{"version":99}"#).unwrap();
     assert!(Config::load(&path).is_err());
 }
@@ -241,7 +241,11 @@ fn an_older_configuration_becomes_one_mode_and_keeps_its_edits() {
     let c = Config::load(&path).unwrap();
     assert_eq!(c.profiles.len(), 1);
     assert_eq!((c.saving().name.as_str(), c.rules[0].profile.as_str()), ("Power Saving", POWER_SAVING_ID));
-    assert_eq!(c.saving().settings, [(SettingId::Brightness, Choice::AtMost(70))].into());
+    assert_eq!(c.saving().settings, [
+        (SettingId::Brightness, Choice::AtMost(70)),
+        (SettingId::RefreshRate, Choice::AtMost(48)), // arrived later, ticked
+        (SettingId::ProcessEfficiency, Choice::Set(1)),
+    ].into());
     assert_eq!((c.display_name("normal"), c.display_name(POWER_SAVING_ID)), ("Normal".into(), "Power Saving".into()));
 }
 
@@ -368,7 +372,7 @@ fn upgrading_moves_untouched_settings_to_maximum() {
 fn a_file_without_profiles_matches_its_stop() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.json");
-    std::fs::write(&path, r#"{"version":4,"level":2}"#).unwrap();
+    std::fs::write(&path, r#"{"version":5,"level":2}"#).unwrap();
     let c = Config::load(&path).unwrap();
     assert_eq!((c.level, c.saving().settings.clone()), (2, level_settings(2)));
 }
@@ -398,7 +402,8 @@ fn tick_boxes_switch_their_settings_and_nothing_else() {
             let mut c = Config::default();
             c.set_level(3);
             let was = c.is_ticked(level, t);
-            assert_eq!(was, i > 1 && (i < 5 || level > 2) || level == MAX_LEVEL, "{level} {}", t.label);
+            let first = [4, 4, 1, 1, 9, 4, 1, 4, 3][i]; // the lowest stop that has it
+            assert_eq!(was, level >= first, "{level} {}", t.label);
             let before = c.level_profile(level);
             c.set_tick(level, t, !was);
             assert_eq!(c.is_ticked(level, t), !was);
@@ -435,4 +440,68 @@ fn upgrading_to_the_switch_leaves_nothing_acting_unseen() {
     expected.remove(&BluetoothRadio);
     assert_eq!((new.level, &new.saving().settings), (MAX_LEVEL, &expected), "Maximum, with its ticks kept");
     assert!(new.rules.iter().all(|r| !r.enabled) && new.boost_apps.is_empty() && new.edited_levels.is_empty());
+}
+
+#[test]
+fn new_savings_arrive_ticked_except_sleep() {
+    use SettingId::*;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let slower = TICKS.iter().find(|t| t.ids.contains(&PowerMode)).unwrap();
+    for keep_slower in [true, false] {
+        let mut c = Config::default();
+        c.set_tick(MAX_LEVEL, slower, keep_slower);
+        c.saving_mut().settings.retain(|id, _| !matches!(id, RefreshRate | ProcessEfficiency | SchedulingPolicy | ShortSchedulingPolicy));
+        let mut raw = serde_json::to_value(&c).unwrap();
+        raw["version"] = 4.into();
+        std::fs::write(&path, raw.to_string()).unwrap();
+        let s = Config::load(&path).unwrap().saving().settings.clone();
+        assert_eq!((s.get(&RefreshRate), s.get(&ProcessEfficiency)), (Some(&Choice::AtMost(48)), Some(&Choice::Set(1))));
+        assert_eq!(s.contains_key(&SchedulingPolicy), keep_slower);
+        assert!(!s.contains_key(&SleepTimeout));
+    }
+    let mut c = Config::default();
+    c.set_tick(MAX_LEVEL, TICKS.iter().find(|t| t.ids == [SleepTimeout]).unwrap(), true);
+    assert_eq!(c.saving().settings[&SleepTimeout].resolve(SleepTimeout, 0), 600, "never becomes ten minutes");
+    assert!(c.saving().validate().is_ok());
+}
+
+#[test]
+fn only_apps_nobody_is_using_are_slowed() {
+    use tm_core::apps::*;
+    let p = |pid, parent, name: &str| Process { pid, parent, name: name.into() };
+    let all = [
+        p(1, 0, "services.exe"),
+        p(10, 1, "explorer.exe"),
+        p(20, 10, "Browser.exe"),
+        p(21, 20, "browser.exe"),
+        p(30, 10, "chat.exe"),
+        p(31, 30, "webview.exe"),
+        p(32, 31, "webview.exe"),
+        p(40, 10, "sync.exe"),
+        p(50, 10, "terminal.exe"),
+        p(51, 50, "shell.exe"),
+        p(52, 51, "build.exe"),
+        p(60, 1, "msmpeng.exe"),
+        p(61, 10, "DellOptimizer.exe"),
+    ];
+    let slowed = |busy: &[u32]| resting(&all, busy).iter().map(|p| p.pid).collect::<Vec<_>>();
+    // A film in a browser: sound comes from a child, the window from its parent.
+    assert_eq!(slowed(&[21]), [30, 31, 32, 40, 50, 51, 52]);
+    // A call in an app that shows web content.
+    assert_eq!(slowed(&[32]), [20, 21, 40, 50, 51, 52]);
+    // Whatever runs inside the terminal in front keeps its speed.
+    assert_eq!(slowed(&[50]), [20, 21, 30, 31, 32, 40]);
+    // The desktop started everything, but that spares nothing.
+    assert_eq!(slowed(&[10, 999]), [20, 21, 30, 31, 32, 40, 50, 51, 52]);
+}
+
+#[test]
+fn graphics_use_names_apps_and_hides_windows() {
+    use tm_core::apps::GraphicsUse;
+    let mb = |n: &str, m: u64| (n.to_string(), m << 20);
+    let g = GraphicsUse::new("NVIDIA", vec![mb("dwm.exe", 52), mb("Small.exe", 76), mb("Big.exe", 3919), mb("big.exe", 0), mb("Mid.exe", 633), mb("Small.exe", 9)]);
+    assert_eq!(g.apps, ["Big", "Mid", "Small"]);
+    assert_eq!((g.names(1), g.names(2), g.names(3)), ("Big and 2 more".into(), "Big, Mid and 1 more".into(), "Big, Mid and Small".into()));
+    assert_eq!(GraphicsUse::new("NVIDIA", vec![mb("dwm.exe", 52)]).names(3), "");
 }

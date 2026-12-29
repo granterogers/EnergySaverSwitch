@@ -127,6 +127,9 @@ function Edges {
   ($w[0] + $r[0]), ($w[1] + $r[1]), ($w[0] + $r[2]), ($w[1] + $r[3])
 }
 
+# An app outside the Windows folder, started before saving is switched on
+$python = (Get-Command python).Source
+$app = Start-Process $python '-c "import time; time.sleep(600)"' -PassThru -WindowStyle Hidden
 [void](Invoke-App --restore)
 [void](WaitFor { (State).active -eq "normal" -and @((State).journal).Count -eq 0 })
 [void][Tm.Win]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x400) # a left-click on the icon
@@ -143,11 +146,11 @@ if ($ui) {
 Shot "closed"
 $small = Edges
 # The gear rolls the tick boxes up. Film it.
-Click $ui 262 342 0
+Click $ui 262 456 0
 $film = foreach ($i in 1..16) {
   $e = Edges
-  $f = New-Object Drawing.Bitmap 400, 420
-  [Drawing.Graphics]::FromImage($f).CopyFromScreen(($small[2] - 390), ($small[3] - 400), 0, 0, $f.Size)
+  $f = New-Object Drawing.Bitmap 400, 520
+  [Drawing.Graphics]::FromImage($f).CopyFromScreen(($small[2] - 390), ($small[3] - 510), 0, 0, $f.Size)
   [pscustomobject]@{ Top = $e[1]; Bottom = $e[3]; Image = $f }
 }
 $n = 0; foreach ($f in $film) { $f.Image.Save("$out\film-{0:d2}.png" -f $n++) }
@@ -159,20 +162,48 @@ Shot "open"
 Click $ui 100 185
 Check "a tick box is saved at once" (WaitFor { (Test-Path $config) -and -not (Ticked "display_timeout") -and (Ticked "processor_epp") })
 Check "and changes nothing while off" ((State).active -eq "normal" -and (Plan) -eq $before)
-Click $ui 326 342
+Click $ui 326 456
 Check "the switch turns power saving on" (WaitFor { (State).active -eq "endurance" -and (Applied "processor_epp") -eq 100 })
 Check "an unticked setting is left alone" ($null -eq (Applied "display_timeout"))
+# The apps in the background: this one is not part of Windows
+function Rests { @((State).journal | Where-Object { $_.setting -eq "process_efficiency" -and $_.target -like "$($app.Id):*" }).Count }
+Check "a background app is slowed down" (WaitFor { (Rests) -eq 1 })
+"Slowed: $(((State).journal | Where-Object setting -eq "process_efficiency" | ForEach-Object { ($_.target -split ":")[2] } | Group-Object | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', ')"
+Check "Windows itself is not" (-not ((State).journal | Where-Object { $_.setting -eq "process_efficiency" -and $_.target -match "explorer|dwm|svchost|sihost|travelmode" }))
 Start-Sleep 1; Shot "on"
 Click $ui 100 185
 Check "a tick applies right away while on" (WaitFor { (Applied "display_timeout") -eq 60 })
-Click $ui 326 342
+Click $ui 326 456
 Check "the switch turns it off" (WaitFor { (State).active -eq "normal" -and @((State).journal).Count -eq 0 })
 Check "and everything is back" ((Plan) -eq $before)
-Click $ui 262 342; Start-Sleep 1
+Click $ui 262 456; Start-Sleep 1
 Check "the gear rolls them away again" (((Edges) -join " ") -eq ($small -join " "))
 [void]$ui.CloseMainWindow()
 Check "the window's process exits when closed" ($ui.WaitForExit(15000))
 $ui = $null
 }
+$app | Stop-Process -ErrorAction SilentlyContinue
+
+# A click brings an app forward and back to full speed. A click elsewhere slows it.
+$script = "$env:RUNNER_TEMP\front.py"
+Set-Content $script "import tkinter as t`nr = t.Tk(); r.title('tm-front'); r.geometry('260x160+40+40'); r.attributes('-topmost', 1)`nr.mainloop()"
+$app = Start-Process $python "`"$script`"" -PassThru
+[void](WaitFor { $app.Refresh(); $app.MainWindowTitle -eq "tm-front" })
+function Press($x, $y) {
+  [void][Tm.Win]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 200
+  [Tm.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 100
+  [Tm.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+}
+Press 170 150
+[void](Invoke-App --on); [void](WaitFor { (State).active -eq "endurance" }); Start-Sleep 2
+Check "the app in front keeps its speed" ((Rests) -eq 0)
+Press 512 755 # the taskbar
+Check "it slows down once another comes forward" (WaitFor { (Rests) -eq 1 })
+Press 170 150
+Check "and recovers when it returns" (WaitFor { (Rests) -eq 0 })
+Shot "front"
+$cpu = $tray.TotalProcessorTime.TotalMilliseconds; Start-Sleep 10; $tray.Refresh()
+"Tray while saving: $([int]($tray.TotalProcessorTime.TotalMilliseconds - $cpu)) ms of processor time in 10 s, $([int]($tray.WorkingSet64 / 1MB)) MB"
+$app | Stop-Process
 Check "quit restores and exits" ((Invoke-App --quit) -eq 0 -and $tray.WaitForExit(5000) -and (Plan) -eq $before)
 if ($failed) { throw "Failed: $($failed -join ', ')" }

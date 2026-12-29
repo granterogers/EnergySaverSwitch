@@ -92,6 +92,8 @@ pub struct State {
     /// Treat external power as limited, whatever Windows reports.
     pub portable: bool,
     pub automation_paused: bool,
+    /// Refresh rate the user has confirmed, so they are asked only once.
+    pub confirmed_hz: u32,
     pub last_report: Report,
 }
 impl Default for State {
@@ -104,6 +106,7 @@ impl Default for State {
             boost: None,
             portable: false,
             automation_paused: false,
+            confirmed_hz: 0,
             last_report: Report::default(),
         }
     }
@@ -331,6 +334,11 @@ impl Engine {
         let Some(i) = self.state.journal.iter().position(|e| e.key == *key) else { return false };
         let result = b.write(key, value);
         let after = b.read(key);
+        let app = key.setting == SettingId::ProcessEfficiency;
+        if app && after == Err(BackendError::Gone) {
+            self.state.journal.remove(i); // it closed in the meantime
+            return false;
+        }
         let e = &mut self.state.journal[i];
         e.time = now();
         let outcome = match (&result, &after) {
@@ -344,6 +352,12 @@ impl Engine {
                 "Windows reports {} after the change",
                 key.setting.describe(*v)
             ))),
+            // Not a fault: the screen lacks this rate, or the app is off limits.
+            (Err(err), Ok(v)) if *v == e.original && (app || key.setting == SettingId::RefreshRate && *err == BackendError::Unsupported) => {
+                self.state.journal.remove(i);
+                report.add(key, Outcome::Skipped(err.clone()));
+                return false;
+            }
             (Ok(()), Err(e)) | (Err(e), _) => Outcome::Failed(e.clone()),
         };
         if let Outcome::Failed(err) = &outcome {
@@ -455,6 +469,29 @@ impl Engine {
         self.activate(b, p.as_ref(), Intent::Refresh)
     }
 
+    /// Slows apps that went to the background and frees those that came forward.
+    /// Runs often, so it leaves everything else alone and saves only changes.
+    pub fn rest_apps(&mut self, b: &dyn Backend, config: &Config) -> io::Result<Report> {
+        let mut report = Report::default();
+        let Some(p) = config.profile(&self.state.active) else { return Ok(report) };
+        let wanted = apps(b, p);
+        let is_app = |e: &&Entry| e.key.setting == SettingId::ProcessEfficiency;
+        let free: Vec<Key> = self.state.journal.iter().filter(is_app).filter(|e| !wanted.contains(&e.key)).map(|e| e.key.clone()).collect();
+        let slow: Vec<Key> = wanted.into_iter().filter(|k| self.plan(b, k, Choice::Set(1), Intent::Refresh, &mut Report::default()).is_some()).collect();
+        if free.is_empty() && slow.is_empty() {
+            return Ok(report);
+        }
+        self.save()?;
+        for k in free {
+            self.restore(b, &k, false, &mut report);
+        }
+        for k in slow {
+            self.write(b, &k, 1, &mut report);
+        }
+        self.save()?;
+        Ok(report)
+    }
+
     pub fn start_boost(&mut self, b: &dyn Backend, until: Option<u64>, app: Option<String>) -> io::Result<Report> {
         if self.is_normal() {
             // Extending a boost that is already running.
@@ -487,7 +524,7 @@ impl Engine {
 fn wanted(b: &dyn Backend, p: &Profile, portable: bool, report: &mut Report) -> Vec<(Key, Choice)> {
     let mut out = Vec::new();
     for def in CATALOG {
-        let Some(choice) = p.settings.get(&def.id) else { continue };
+        let Some(choice) = p.settings.get(&def.id).filter(|_| def.id != SettingId::ProcessEfficiency) else { continue };
         let scopes: &[Scope] = match (def.id.is_scoped(), p.external_power || portable) {
             (false, _) => &[Scope::Device],
             (true, true) => &[Scope::Battery, Scope::External],
@@ -508,13 +545,20 @@ fn wanted(b: &dyn Backend, p: &Profile, portable: bool, report: &mut Report) -> 
             }
         }
     }
-    for app in p.efficient_apps.iter().filter(|a| !is_protected_process(a)) {
-        for target in b.processes(app) {
-            let key = Key { setting: SettingId::ProcessEfficiency, scope: Scope::Device, target };
-            out.push((key, Choice::Set(1)));
-        }
-    }
+    out.extend(apps(b, p).into_iter().map(|k| (k, Choice::Set(1))));
     out
+}
+
+/// Processes this profile slows down at this moment.
+fn apps(b: &dyn Backend, p: &Profile) -> Vec<Key> {
+    let id = SettingId::ProcessEfficiency;
+    let mut t: Vec<String> = p.efficient_apps.iter().filter(|a| !is_protected_process(a)).flat_map(|a| b.processes(a)).collect();
+    if p.settings.contains_key(&id) {
+        t.extend(b.targets(id).unwrap_or_default());
+    }
+    t.sort();
+    t.dedup();
+    t.into_iter().map(|target| Key { setting: id, scope: Scope::Device, target }).collect()
 }
 
 fn is_radio(id: SettingId) -> bool {
