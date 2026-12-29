@@ -237,7 +237,7 @@ impl App {
         }
         ctx.request_repaint();
         if (height > BAR + LIST - 2.0) == self.tall {
-            self.cover.1 = self.cover.1.min(3);
+            self.cover.1 = self.cover.1.min(7); // some wait in line to be shown
         }
         self.cover.1 -= 1; // never waits for ever
         if self.cover.1 == 0 {
