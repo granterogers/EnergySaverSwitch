@@ -71,3 +71,15 @@ jobs:
       - name: Battery comparison with a simulated battery
         shell: powershell # 5.1, as on people's computers
         run: ./tests/battery-test.check.ps1 ${{ matrix.case }}
+  apps-script:
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [child, detached, none, plugged]
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: What apps cost, with stand-in apps and a simulated battery
+        shell: powershell # 5.1, as on people's computers
+        run: ./tests/apps-test.check.ps1 ${{ matrix.case }}
