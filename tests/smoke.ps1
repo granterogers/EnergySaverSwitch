@@ -234,8 +234,12 @@ Start-Sleep 1; Shot "apps"
 $heavy = @((Get-Content $apps -Raw | ConvertFrom-Json).heavy | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.path) })
 "Heaviest: $($heavy -join ', ')"
 Check "both busy programs are in the list" ("Polite" -in $heavy -and "Stubborn" -in $heavy)
-$button = 30 * $heavy.Count + 81
-foreach ($name in "Polite", "Stubborn") { Click $ui 100 (69 + 30 * [array]::IndexOf($heavy, $name)) }
+# The list may have been renewed since the window took it, so its height counts.
+# These two are by far the busiest and so come first, in either order.
+$rows = [Math]::Round((((Edges)[3] - (Edges)[1]) / ([Tm.Win]::GetDpiForWindow($ui.MainWindowHandle) / 96) - 76 - 108) / 30)
+"Rows: $rows"
+$button = 30 * $rows + 81
+Click $ui 100 69; Click $ui 100 99
 Shot "apps-ticked"
 Click $ui 257 $button
 Click (Get-Process Stubborn) 100 50
