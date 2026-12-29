@@ -102,6 +102,8 @@ struct App {
     cover: (Option<tm_win::Cover>, u8),
     autostart: bool,
     had_focus: bool,
+    /// Something else was clicked while the window had to stay.
+    left: bool,
     last_ask: Instant,
     last_look: Option<Instant>,
     ask: Sender<Ask>,
@@ -197,6 +199,7 @@ impl App {
             cover: (None, 0),
             autostart: tm_win::autostart_enabled(),
             had_focus: false,
+            left: false,
             last_ask: Instant::now(),
             last_look: None,
             ask,
@@ -287,7 +290,19 @@ impl App {
     /// Follows the apps that were asked to close.
     fn follow(&mut self, ctx: &egui::Context) {
         let Page::Apps(p) = &mut self.page else { return };
-        let Some(since) = p.since else { return };
+        let Some(since) = p.since else {
+            // Some close after all, once their question about unsaved work is answered.
+            if p.step == Step::Force && self.open {
+                ctx.request_repaint_after(Duration::from_millis(1000));
+                let left = tm_win::still_running(&p.rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>());
+                if left.is_empty() {
+                    self.open = false;
+                } else {
+                    p.rows.retain(|r| left.contains(&r.0));
+                }
+            }
+            return;
+        };
         ctx.request_repaint_after(Duration::from_millis(300));
         let left = tm_win::still_running(&p.chosen());
         if left.is_empty() {
@@ -585,7 +600,11 @@ impl eframe::App for App {
             (has(true), has(false), i.key_pressed(Key::Escape))
         });
         self.had_focus |= gained;
-        if escape || (self.had_focus && lost && !gained) {
+        self.left = (self.left || (self.had_focus && lost)) && !gained;
+        // An app that is asked to close may come forward to ask about unsaved
+        // work. The window waits for the outcome.
+        let waiting = self.open && matches!(&self.page, Page::Apps(p) if p.since.is_some() || p.step == Step::Force);
+        if escape || (self.left && !waiting) {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
         let every = Duration::from_millis(if self.want.is_some() { 500 } else { 3000 });

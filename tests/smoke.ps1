@@ -201,18 +201,18 @@ $ui = $null
 }
 $app | Stop-Process -ErrorAction SilentlyContinue
 
-# Costly apps: one closes when asked, the other only hides
+# Costly apps: one closes when asked, the other stays as if asking about unsaved work
 $folder = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\heavy"
 foreach ($name in "Polite", "Stubborn") {
-  $refuse = if ($name -eq "Stubborn") { "f.FormClosing += (s, e) => { e.Cancel = true; f.Hide(); };" }
+  $refuse = if ($name -eq "Stubborn") { "f.TopMost = true; f.StartPosition = FormStartPosition.Manual; f.Location = new System.Drawing.Point(20, 200); f.FormClosing += (s, e) => { e.Cancel = true; };" }
   Set-Content "$folder\$name.cs" @"
 using System.Threading; using System.Windows.Forms;
 static class P { [System.STAThread] static void Main() {
   new Thread(() => { while (true) { } }) { IsBackground = true }.Start();
   var f = new Form { Text = "$name", Width = 240, Height = 140 }; $refuse Application.Run(f); } }
 "@
-  powershell -NoProfile -Command "Add-Type -TypeDefinition (Get-Content '$folder\$name.cs' -Raw) -ReferencedAssemblies System.Windows.Forms -OutputAssembly '$folder\$name.exe' -OutputType WindowsApplication"
-  Start-Process "$folder\$name.exe" -WindowStyle Minimized
+  powershell -NoProfile -Command "Add-Type -TypeDefinition (Get-Content '$folder\$name.cs' -Raw) -ReferencedAssemblies System.Windows.Forms, System.Drawing -OutputAssembly '$folder\$name.exe' -OutputType WindowsApplication"
+  Start-Process "$folder\$name.exe" -WindowStyle $(if ($name -eq "Stubborn") { "Normal" } else { "Minimized" })
 }
 $apps = "$env:TRAVELMODE_DATA\apps.json"; $closed = "$env:TRAVELMODE_DATA\closed.json"
 function Runs($name) { [bool](Get-Process $name -ErrorAction SilentlyContinue) }
@@ -229,10 +229,13 @@ $button = 38 * $heavy.Count + 106
 foreach ($name in "Polite", "Stubborn") { Click $ui 100 (89 + 38 * [array]::IndexOf($heavy, $name)) }
 Shot "apps-ticked"
 Click $ui 304 $button
+Click (Get-Process Stubborn) 100 50
 Check "one closes when asked" (WaitFor { -not (Runs "Polite") })
 Check "the other is left running" (Runs "Stubborn")
 Check "what closed is remembered" (WaitFor { (Gone) -eq "Polite" })
-Start-Sleep 3; Shot "apps-force"
+Start-Sleep 3; Quiet; Shot "apps-force"
+"In front while closing: $(Front)"
+Check "the window waits while another app is in front" (-not $ui.HasExited)
 Click $ui 304 $button
 Check "forcing ends the other" (WaitFor { -not (Runs "Stubborn") })
 Check "nothing else was closed" (@($heavy | Where-Object { $_ -notin "Polite", "Stubborn" -and -not (Runs $_) }).Count -eq 0)
