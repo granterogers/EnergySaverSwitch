@@ -6,7 +6,7 @@ use tm_core::catalog::{Mechanism, SettingId};
 use tm_core::command::{Command, AVERAGE_TAG, MESSAGE_TAG, WINDOW_CLASS};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{E_ACCESSDENIED, LPARAM, WPARAM};
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CoIncrementMTAUsage, CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -33,6 +33,14 @@ impl Windows {
 
 /// Create on a worker thread: this joins the multithreaded COM apartment.
 pub fn backend() -> Box<dyn Backend> {
+    // Every change runs on a short-lived thread. When the last one that uses COM
+    // ends, Windows unloads the libraries behind it, but the `windows` crate
+    // keeps pointers into the one for radios and the next use would crash. So
+    // hold the apartment open for as long as the program runs.
+    static KEEP: std::sync::Once = std::sync::Once::new();
+    KEEP.call_once(|| {
+        let _ = unsafe { CoIncrementMTAUsage() };
+    });
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
