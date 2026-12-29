@@ -13,10 +13,10 @@ function Check($name, $ok) { if ($ok) { "PASS $name" } else { "FAIL $name"; $scr
 function Explain {
   foreach ($p in $ui, $tray) {
     $p.Refresh()
-    if ($p.HasExited) { "  exited with $($p.ExitCode) at $($p.ExitTime.ToString("HH:mm:ss.fff"))"; continue }
+    if ($p.HasExited) { "  exited with $($p.ExitCode) at $($p.ExitTime)"; continue }
     "  $($p.ProcessName) responding: $($p.Responding), CPU $([int]$p.TotalProcessorTime.TotalMilliseconds) ms, threads: $(($p.Threads | ForEach-Object { "$($_.ThreadState)/$($_.WaitReason)" } | Group-Object | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', ')"
   }
-  "  now $((Get-Date).ToString("HH:mm:ss.fff")), window $(Edges), in front: $([Tm.Win]::GetForegroundWindow()) (ours $($ui.MainWindowHandle))"
+  "  now $((Get-Date).ToString("HH:mm:ss.fff")), window $(Edges), in front: $(Front) (ours $($ui.MainWindowHandle))"
   "  state: $((Get-Content $state -Raw) -replace '\s+', ' ')".Substring(0, 300)
   Get-WinEvent -FilterHashtable @{ LogName = "Application"; StartTime = (Get-Date).AddMinutes(-3); Level = 2 } -ErrorAction SilentlyContinue | Where-Object Message -match "travelmode" | ForEach-Object { "  event: $($_.Message -replace '\s+', ' ')" }
   Shot "fail-$($failed.Count)"
@@ -73,10 +73,15 @@ Add-Type -Namespace Tm -Name Win -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, int[] r);
 [DllImport("user32.dll")] public static extern int GetWindowRgnBox(IntPtr h, int[] r);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
 [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
 [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, int[] p);
 [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
 "@
+function Front {
+  $w = [Tm.Win]::GetForegroundWindow(); $id = [uint32]0; [void][Tm.Win]::GetWindowThreadProcessId($w, [ref]$id)
+  "$w $((Get-Process -Id $id -ErrorAction SilentlyContinue).ProcessName)"
+}
 function Shot($file) {
   $b = [Windows.Forms.SystemInformation]::VirtualScreen
   $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
@@ -154,7 +159,8 @@ $film = foreach ($i in 1..16) {
   [pscustomobject]@{ Top = $e[1]; Bottom = $e[3]; Image = $f }
 }
 $n = 0; foreach ($f in $film) { $f.Image.Save("$out\film-{0:d2}.png" -f $n++) }
-Start-Sleep 1; $big = Edges
+foreach ($i in 1..5) { Start-Sleep -Milliseconds 200; $front = Front }; $big = Edges
+"In front after rolling up: $front"
 "Heights while rolling up: $(($film | ForEach-Object { $_.Bottom - $_.Top }) -join ' ')"
 Check "the gear rolls the settings up" (($big[3] - $big[1]) -gt 3 * ($small[3] - $small[1]))
 Check "the switch stays where it is" (-not ($film | Where-Object Bottom -ne $small[3]) -and $big[3] -eq $small[3])

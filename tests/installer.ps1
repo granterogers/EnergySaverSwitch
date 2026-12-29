@@ -47,7 +47,16 @@ Start-Process "$dir\travelmode.exe" "--update" -Wait; Start-Sleep 8
 $tray.Refresh()
 Check "an update waits while Power Saving is on" ((Installed) -eq $original -and -not $tray.HasExited)
 Start-Process "$dir\travelmode.exe" "--restore" -Wait
-Check "it installs once switched off" (WaitFor { (Installed) -eq "99.0.0" })
+$since = Get-Date; $seen = ""
+$quick = WaitFor {
+  $now = (Get-CimInstance Win32_Process -Filter "Name like '%ravel%ode%' or Name like '%nsis%' or Name like '%Au_%'" | Sort-Object ProcessId | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }) -join " | "
+  if ($now -ne $seen) { $script:seen = $now; Write-Host ("  {0:n1} s: {1}" -f ((Get-Date) - $since).TotalSeconds, $now) }
+  (Installed) -eq "99.0.0"
+}
+$took = ((Get-Date) - $since).TotalSeconds; "Update took $([int]$took) s"
+$quick = $quick -and $took -lt 40
+if (-not $quick) { Get-Content $log }
+Check "it installs once switched off" $quick
 Check "the new copy starts by itself" (WaitFor { $p = Get-Process travelmode -ErrorAction SilentlyContinue; $p -and $p.Id -ne $tray.Id })
 Check "the update leaves the plan alone" ((Plan) -eq $before)
 Check "the update keeps the sign-in entry" ($null -ne (Get-ItemProperty $run).TravelMode)
