@@ -191,6 +191,11 @@ $ui = $null
 $app | Stop-Process -ErrorAction SilentlyContinue
 
 # A click brings an app forward and back to full speed. A click elsewhere slows it.
+# Other windows out of the way: they take the focus, and what the app in front
+# started is spared with it, which here includes this test.
+$id = $PID; $chain = while ($id -and ($c = Get-CimInstance Win32_Process -Filter "ProcessId = $id")) { $c.Name; $id = $c.ParentProcessId }
+"Started by: $($chain -join ' < ')"
+(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
 $script = "$env:RUNNER_TEMP\front.py"
 Set-Content $script "import tkinter as t`nr = t.Tk(); r.title('tm-front'); r.geometry('260x160+40+40'); r.attributes('-topmost', 1)`nr.mainloop()"
 $app = Start-Process ($python -replace "python.exe$", "pythonw.exe") "`"$script`"" -PassThru # no console of its own
