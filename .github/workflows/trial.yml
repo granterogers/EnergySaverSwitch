@@ -10,13 +10,23 @@ jobs:
         n: [1, 2, 3, 4, 5]
     runs-on: windows-11-arm
     timeout-minutes: 20
+    env:
+      CARGO_PROFILE_RELEASE_STRIP: none
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: false
       - run: rustup target add x86_64-pc-windows-msvc
       - run: cargo build --release --locked --target x86_64-pc-windows-msvc -p tm-tray -p tm-settings
       - shell: pwsh
         run: |
-          foreach ($i in 1..4) { "== ROUND $i"; Remove-Item "$env:RUNNER_TEMP/tm-data" -Recurse -ErrorAction SilentlyContinue; try { ./tests/smoke.ps1 -Bin target/x86_64-pc-windows-msvc/release -IdleSeconds 2 } catch { "$_" }; Get-Process travelmode* -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
+          $d = New-Item -ItemType Directory -Force "$pwd\dumps"
+          $k = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\travelmode.exe"
+          New-Item $k -Force | Out-Null
+          Set-ItemProperty $k DumpFolder "$d"; Set-ItemProperty $k DumpType 1 -Type DWord
+          try { ./tests/smoke.ps1 -Bin target/x86_64-pc-windows-msvc/release -IdleSeconds 2 } catch { "$_" }
+          Start-Sleep 3; Get-ChildItem $d
+          Copy-Item target/x86_64-pc-windows-msvc/release/travelmode.exe, target/x86_64-pc-windows-msvc/release/travelmode.pdb $d
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dump-${{ matrix.n }}
+          path: dumps
