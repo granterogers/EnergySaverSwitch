@@ -60,6 +60,8 @@ struct App {
     /// Whether the window has room for the list. It is no larger than what
     /// shows, except while that moves.
     tall: bool,
+    /// Hides a change of size, for at most this many more pictures.
+    cover: (Option<tm_win::Cover>, u8),
     autostart: bool,
     had_focus: bool,
     last_ask: Instant,
@@ -140,6 +142,7 @@ impl App {
             problem,
             shown: (0.0, 0.0),
             tall: false,
+            cover: (None, 0),
             autostart: tm_win::autostart_enabled(),
             had_focus: false,
             last_ask: Instant::now(),
@@ -214,15 +217,31 @@ impl App {
         self.tall = tall;
         let height = px(if tall { BAR + LIST } else { BAR });
         let (width, top, margin, radius) = (px(WIDTH), height - px(visible), px(12.0), px(9.0));
-        if moved {
+        if resized && !moved {
+            self.cover = (tm_win::cover(TITLE, px(BAR), radius), 30);
+        }
+        if moved || resized {
             tm_win::place(TITLE, width, height, top, margin, radius);
-            ctx.send_viewport_cmd(ViewportCommand::Focus);
-        } else if resized {
-            // From another thread, so that the next picture already has the new
-            // size. From here, this one would still be shown, stretched.
-            std::thread::spawn(move || tm_win::place(TITLE, width, height, top, margin, radius));
         } else {
             tm_win::reveal(TITLE, top, width, height, radius);
+        }
+        if moved {
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+    }
+
+    /// Takes the cover away once pictures of the right size have been shown.
+    fn uncover(&mut self, ctx: &egui::Context, height: f32) {
+        if self.cover.1 == 0 {
+            return;
+        }
+        ctx.request_repaint();
+        if (height > BAR + LIST - 2.0) == self.tall {
+            self.cover.1 = self.cover.1.min(3);
+        }
+        self.cover.1 -= 1; // never waits for ever
+        if self.cover.1 == 0 {
+            self.cover.0 = None;
         }
     }
 
@@ -323,7 +342,9 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let time = if tm_win::animations_enabled() { 0.28 } else { 0.0 };
         // The window grows first.
-        let room = ui.max_rect().height() > BAR + LIST - 2.0;
+        let height = ui.max_rect().height();
+        self.uncover(&ctx, height);
+        let room = height > BAR + LIST - 2.0 && self.cover.1 == 0;
         let rolled = ctx.animate_bool_with_time_and_easing(egui::Id::unique("open"), self.open && room, time, egui::emath::easing::cubic_in_out);
         self.show_part(&ctx, BAR + LIST * rolled);
 

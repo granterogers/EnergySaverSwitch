@@ -165,6 +165,10 @@ foreach ($i in 1..5) { Start-Sleep -Milliseconds 200; $front = Front }; $big = E
 "In front after rolling up: $front"
 "Heights while rolling up: $(($film | ForEach-Object { $_.Bottom - $_.Top }) -join ' ')"
 Check "the gear rolls the settings up" (($big[3] - $big[1]) -gt 3 * ($small[3] - $small[1]))
+# The knob, the track and the card beside them, in every picture
+$looks = @($film | ForEach-Object { $i = $_.Image; "$($i.GetPixel(321, 504)) $($i.GetPixel(345, 504)) $($i.GetPixel(200, 530))" } | Select-Object -Unique)
+Check "and nothing flickers on the way" ($looks.Count -eq 1)
+if ($looks.Count -ne 1) { $looks }
 Check "the switch stays where it is" (-not ($film | Where-Object Bottom -ne $small[3]) -and $big[3] -eq $small[3])
 Shot "open"
 Click $ui 100 185

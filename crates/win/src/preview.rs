@@ -53,3 +53,7 @@ pub fn animations_enabled() -> bool {
     true
 }
 pub fn reveal(_: &str, _: i32, _: i32, _: i32, _: i32) {}
+pub struct Cover;
+pub fn cover(_: &str, _: i32, _: i32) -> Option<Cover> {
+    None
+}
