@@ -110,6 +110,9 @@ function Click($ui, $x, $y, $rest = 300) {
   $scale = [Tm.Win]::GetDpiForWindow($ui.MainWindowHandle) / 96
   [int[]]$p = ($x * $scale), ($y * $scale)
   [void][Tm.Win]::ClientToScreen($ui.MainWindowHandle, $p)
+  # By way of a point nearby, like a hand would. Coming back to the very pixel
+  # it left from does not count as a move, and then the click is lost too.
+  [void][Tm.Win]::SetCursorPos($p[0] - 6, $p[1] - 3); Start-Sleep -Milliseconds 60
   [void][Tm.Win]::SetCursorPos($p[0], $p[1]); Start-Sleep -Milliseconds 300
   [Tm.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 100
   [Tm.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds $rest
@@ -131,6 +134,12 @@ $app = Start-Process $python '-c "import time; time.sleep(600)"' -PassThru -Wind
 [void](WaitFor { (State).active -eq "normal" -and @((State).journal).Count -eq 0 })
 # These machines open an offer to update WSL at odd moments. It takes the focus,
 # and our window closes then, as it should.
+# Some test machines offer to update WSL now and then, in a window that takes the
+# focus. Have a program that does nothing start in its place.
+if ($env:GITHUB_ACTIONS) {
+  $k = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe"
+  [void](New-Item $k -Force); Set-ItemProperty $k Debugger "$env:windir\System32\systray.exe"
+}
 function Quiet { Get-Process wsl -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
 Quiet
 # What Explorer sends for a click on the icon: 0x7B right, 0x400 left
