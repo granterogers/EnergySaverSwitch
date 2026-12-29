@@ -74,9 +74,12 @@ pub fn gear(ui: &mut Ui, rect: Rect, open: bool, turn: f32, color: Color32) -> R
     r.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// Height of a row.
+pub const ROW: f32 = 30.0;
+
 /// A full-width row with a tick box, a name and a short detail at the end.
-pub fn tick_row(ui: &mut Ui, label: &str, detail: &str, on: &mut bool) -> bool {
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+pub fn tick_row(ui: &mut Ui, label: &str, detail: &str, on: &mut bool) -> Response {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     if r.clicked() {
         *on = !*on;
     }
@@ -86,7 +89,7 @@ pub fn tick_row(ui: &mut Ui, label: &str, detail: &str, on: &mut bool) -> bool {
     if r.hovered() && enabled {
         ui.painter().rect_filled(rect, 8.0, p.hover.gamma_multiply(0.5));
     }
-    let square = Rect::from_center_size(rect.left_center() + vec2(20.0, 0.0), vec2(20.0, 20.0));
+    let square = Rect::from_center_size(rect.left_center() + vec2(19.0, 0.0), vec2(18.0, 18.0));
     if *on && enabled {
         gradient(ui.painter(), square, 5.0, p.accent, p.accent2);
         let c = square.center();
@@ -98,11 +101,9 @@ pub fn tick_row(ui: &mut Ui, label: &str, detail: &str, on: &mut bool) -> bool {
         ui.painter().rect_stroke(rect.shrink(1.0), 8.0, Stroke::new(2.0, p.accent_text), StrokeKind::Middle);
     }
     let color = if enabled { p.text } else { p.muted };
-    ui.painter().text(rect.left_center() + vec2(42.0, 0.0), egui::Align2::LEFT_CENTER, label, medium(14.0), color);
-    ui.painter().text(rect.right_center() - vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, detail, FontId::proportional(12.5), p.muted);
-    let clicked = r.clicked();
-    r.on_hover_cursor(CursorIcon::PointingHand);
-    clicked
+    ui.painter().text(rect.left_center() + vec2(37.0, 0.0), egui::Align2::LEFT_CENTER, label, medium(13.0), color);
+    ui.painter().text(rect.right_center() - vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, detail, FontId::proportional(12.0), p.muted);
+    r.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 pub fn text_button(ui: &mut Ui, label: &str) -> egui::Response {
@@ -112,7 +113,7 @@ pub fn text_button(ui: &mut Ui, label: &str) -> egui::Response {
     if r.hovered() || r.has_focus() {
         ui.painter().rect_filled(rect, 8.0, p.hover.gamma_multiply(0.5));
     }
-    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, medium(13.0), p.accent_text);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, medium(12.5), p.accent_text);
     r.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -127,6 +128,6 @@ pub fn main_button(ui: &mut Ui, rect: Rect, label: &str) -> Response {
     if enabled && (r.hovered() || r.has_focus()) {
         ui.painter().rect_filled(rect, 9.0, Color32::from_white_alpha(28));
     }
-    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, medium(14.0), Color32::WHITE);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, medium(13.0), Color32::WHITE);
     r.on_hover_cursor(CursorIcon::PointingHand)
 }

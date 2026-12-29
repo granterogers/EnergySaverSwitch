@@ -167,7 +167,7 @@ $small = Edges
 function Whole { [int[]]$w = 0, 0, 0, 0; [void][Tm.Win]::GetWindowRect($ui.MainWindowHandle, $w); $w -join " " }
 Check "the window is no larger than what shows" ((Whole) -eq ($small -join " "))
 # The gear rolls the tick boxes up. Film it.
-Click $ui 262 46 0
+Click $ui 220 36 0
 $film = foreach ($i in 1..16) {
   $e = Edges
   $f = New-Object Drawing.Bitmap 400, 560
@@ -180,15 +180,15 @@ foreach ($i in 1..5) { Start-Sleep -Milliseconds 200; $front = Front }; $big = E
 "Heights while rolling up: $(($film | ForEach-Object { $_.Bottom - $_.Top }) -join ' ')"
 Check "the gear rolls the settings up" (($big[3] - $big[1]) -gt 3 * ($small[3] - $small[1]))
 # The knob, the track and the card beside them, in every picture
-$looks = @($film | ForEach-Object { $i = $_.Image; "$($i.GetPixel(321, 504)) $($i.GetPixel(345, 504)) $($i.GetPixel(200, 530))" } | Select-Object -Unique)
+$looks = @($film | ForEach-Object { $i = $_.Image; "$($i.GetPixel(331, 512)) $($i.GetPixel(352, 512)) $($i.GetPixel(230, 538))" } | Select-Object -Unique)
 Check "and nothing flickers on the way" ($looks.Count -eq 1)
 if ($looks.Count -ne 1) { $looks }
 Check "the switch stays where it is" (-not ($film | Where-Object Bottom -ne $small[3]) -and $big[3] -eq $small[3])
 Shot "open"
-Click $ui 100 185
+Click $ui 100 147
 Check "a tick box is saved at once" (WaitFor { (Test-Path $config) -and -not (Ticked "display_timeout") -and (Ticked "processor_epp") })
 Check "and changes nothing while off" ((State).active -eq "normal" -and (Plan) -eq $before)
-Click $ui 326 500
+Click $ui 274 390
 Check "the switch turns power saving on" (WaitFor { (State).active -eq "endurance" -and (Applied "processor_epp") -eq 100 })
 Check "an unticked setting is left alone" ($null -eq (Applied "display_timeout"))
 # The apps in the background: this one is not part of Windows
@@ -197,12 +197,12 @@ Check "a background app is slowed down" (WaitFor { (Rests) -eq 1 })
 "Slowed: $(((State).journal | Where-Object setting -eq "process_efficiency" | ForEach-Object { ($_.target -split ":")[2] } | Group-Object | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', ')"
 Check "Windows itself is not" (-not ((State).journal | Where-Object { $_.setting -eq "process_efficiency" -and $_.target -match "explorer|dwm|svchost|sihost|travelmode" }))
 Start-Sleep 1; Shot "on"
-Click $ui 100 185
+Click $ui 100 147
 Check "a tick applies right away while on" (WaitFor { (Applied "display_timeout") -eq 60 })
-Click $ui 326 500
+Click $ui 274 390
 Check "the switch turns it off" (WaitFor { (State).active -eq "normal" -and @((State).journal).Count -eq 0 })
 Check "and everything is back" ((Plan) -eq $before)
-Click $ui 262 500; Start-Sleep 1
+Click $ui 220 390; Start-Sleep 1
 Check "the gear rolls them away again" (((Edges) -join " ") -eq ($small -join " ") -and (Whole) -eq ($small -join " "))
 [void]$ui.CloseMainWindow()
 Check "the window's process exits when closed" ($ui.WaitForExit(15000))
@@ -228,16 +228,16 @@ function Runs($name) { [bool](Get-Process $name -ErrorAction SilentlyContinue) }
 function Gone { @(Get-Content $closed -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.path) } | Sort-Object) -join " " }
 Start-Sleep 2; Quiet
 $ui = Open-Panel 0x400; Start-Sleep 3
-Click $ui 326 46
+Click $ui 274 36
 Check "costly apps are offered after switching on" (WaitFor { (WaitFor { Test-Path $apps }) -and ((Edges)[3] - (Edges)[1]) -gt 200 })
 Start-Sleep 1; Shot "apps"
 $heavy = @((Get-Content $apps -Raw | ConvertFrom-Json).heavy | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.path) })
 "Heaviest: $($heavy -join ', ')"
 Check "both busy programs are in the list" ("Polite" -in $heavy -and "Stubborn" -in $heavy)
-$button = 38 * $heavy.Count + 106
-foreach ($name in "Polite", "Stubborn") { Click $ui 100 (89 + 38 * [array]::IndexOf($heavy, $name)) }
+$button = 30 * $heavy.Count + 81
+foreach ($name in "Polite", "Stubborn") { Click $ui 100 (69 + 30 * [array]::IndexOf($heavy, $name)) }
 Shot "apps-ticked"
-Click $ui 304 $button
+Click $ui 257 $button
 Click (Get-Process Stubborn) 100 50
 Check "one closes when asked" (WaitFor { -not (Runs "Polite") })
 Check "the other is left running" (Runs "Stubborn")
@@ -245,15 +245,15 @@ Check "what closed is remembered" (WaitFor { (Gone) -eq "Polite" })
 Start-Sleep 3; Quiet; Shot "apps-force"
 "In front while closing: $(Front)"
 Check "the window waits while another app is in front" (-not $ui.HasExited)
-Click $ui 304 $button
+Click $ui 257 $button
 Check "forcing ends the other" (WaitFor { -not (Runs "Stubborn") })
 Check "nothing else was closed" (@($heavy | Where-Object { $_ -notin "Polite", "Stubborn" -and -not (Runs $_) }).Count -eq 0)
 [void](WaitFor { ((Edges)[3] - (Edges)[1]) -lt 100 -and (Gone) -eq "Polite Stubborn" }); Start-Sleep 1
 Check "they are ticked next time" (@((Get-Content $config -Raw | ConvertFrom-Json).close_apps).Count -eq 2)
-Click $ui 326 40
+Click $ui 274 32
 Check "switching off offers them again" (WaitFor { ((Edges)[3] - (Edges)[1]) -gt 200 })
 Start-Sleep 1; Shot "apps-reopen"
-Click $ui 304 182
+Click $ui 257 141
 Check "and they start again" (WaitFor { (Runs "Polite") -and (Runs "Stubborn") -and (Gone) -eq "" })
 Check "with the plan as it was" (WaitFor { (Plan) -eq $before })
 [void]$ui.CloseMainWindow(); [void]$ui.WaitForExit(15000); $ui = $null
@@ -292,11 +292,11 @@ $app | Stop-Process
 foreach ($try in 1..3) {
   Quiet
   $ui = Open-Panel 0x400; Start-Sleep 3
-  if (-not $ui.HasExited) { Click $ui 262 46; Start-Sleep 1; Shot "quit" }
+  if (-not $ui.HasExited) { Click $ui 220 36; Start-Sleep 1; Shot "quit" }
   if (-not $ui.HasExited) { break }
   "The window closed because this took the focus: $(Front)"
 }
-Click $ui 341 421
+Click $ui 288 331
 Check "Quit in the window restores and exits" ($tray.WaitForExit(15000) -and (Plan) -eq $before -and @((State).journal).Count -eq 0)
 Check "and closes the window" ($ui.WaitForExit(15000))
 $ui = $null

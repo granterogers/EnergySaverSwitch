@@ -19,12 +19,12 @@ use tm_core::engine::State;
 use tm_core::{store, BackendError, SettingId};
 use widgets::*;
 
-const WIDTH: f32 = 380.0;
+const WIDTH: f32 = 320.0;
 /// The part with the switch, always in view.
-const BAR: f32 = 92.0;
-const EDGE: f32 = 22.0;
+const BAR: f32 = 76.0;
+const EDGE: f32 = 18.0;
 /// The part that rolls up.
-const LIST: f32 = 56.0 + 38.0 * TICKS.len() as f32 + 8.0 + 38.0 + 10.0;
+const LIST: f32 = 42.0 + ROW * TICKS.len() as f32 + 4.0 + ROW + 8.0;
 
 /// What the background thread learns about the computer.
 enum Fact {
@@ -68,7 +68,7 @@ struct Picker {
 }
 impl Picker {
     fn new(step: Step, rows: Vec<(String, String, bool)>) -> Picker {
-        let height = 74.0 + 38.0 * rows.len() as f32 + 64.0;
+        let height = 56.0 + ROW * rows.len() as f32 + 52.0;
         Picker { step, rows, since: None, height }
     }
     fn chosen(&self) -> Vec<String> {
@@ -169,9 +169,17 @@ fn detail(c: &Config, tick: &Tick) -> String {
         (SettingId::Brightness, Some(Choice::ReduceBy(v))) => format!("by {v}%"),
         (SettingId::Brightness, Some(v)) => format!("to {}%", v.amount()),
         (SettingId::RefreshRate, Some(v)) => format!("to {} Hz", v.amount()),
-        (SettingId::DisplayTimeout | SettingId::SleepTimeout, Some(v)) => format!("after {}", seconds_label(v.amount())),
+        (SettingId::DisplayTimeout | SettingId::SleepTimeout, Some(v)) => format!("after {}", seconds_label(v.amount()).replace(" minutes", " min").replace(" minute", " min")),
+        (SettingId::PowerMode, Some(_)) => "no turbo".into(),
         _ => String::new(),
     }
+}
+
+/// Text beside the pointer, narrow enough for this small window.
+fn explain(ui: &mut Ui, text: &str) {
+    ui.set_max_width(WIDTH - 40.0);
+    let color = palette(ui).text;
+    ui.label(egui::RichText::new(text).size(12.5).color(color));
 }
 
 impl App {
@@ -180,7 +188,7 @@ impl App {
         let paths = Paths::discover();
         let (config, problem) = match Config::load(&paths.config()) {
             Ok(c) => (c, None),
-            Err(_) => (Config::default(), Some("Your settings file could not be read.".into())),
+            Err(_) => (Config::default(), Some("Settings file not readable.".into())),
         };
         cc.egui_ctx.set_theme(match config.theme {
             Theme::System => egui::ThemePreference::System,
@@ -337,7 +345,7 @@ impl App {
         } else if late && p.step == Step::Force {
             p.since = None;
             self.open = false;
-            self.problem = Some("Windows did not allow closing all of them.".into());
+            self.problem = Some("Some apps could not be closed.".into());
         } else if late {
             p.since = None;
             p.step = Step::Force;
@@ -354,22 +362,22 @@ impl App {
             Step::Force => ("Still running", "Forcing them loses anything unsaved in them.", "Force close"),
             Step::Reopen => ("Closed to save power", "Open them again?", "Reopen"),
         };
-        ui.painter().text(at + vec2(10.0, 30.0), egui::Align2::LEFT_CENTER, title, bold(15.0), c.text);
+        ui.painter().text(at + vec2(10.0, 22.0), egui::Align2::LEFT_CENTER, title, bold(14.0), c.text);
         let color = if p.step == Step::Force { c.alert } else { c.muted };
-        ui.painter().text(at + vec2(10.0, 52.0), egui::Align2::LEFT_CENTER, note, FontId::proportional(13.0), color);
-        ui.add_space(70.0);
+        ui.painter().text(at + vec2(10.0, 40.0), egui::Align2::LEFT_CENTER, note, FontId::proportional(12.5), color);
+        ui.add_space(54.0);
         ui.spacing_mut().item_spacing.y = 0.0;
         let busy = p.since.is_some();
         for (path, why, on) in &mut p.rows {
             let mut ticked = *on;
-            if ui.push_id(&*path, |ui| tick_row(ui, stem(path), why, &mut ticked)).inner && !busy {
+            if ui.push_id(&*path, |ui| tick_row(ui, stem(path), why, &mut ticked).clicked()).inner && !busy {
                 *on = ticked;
             }
         }
-        let bottom = at.y + p.height - 14.0;
-        let row = Rect::from_min_max(pos2(at.x, bottom - 36.0), pos2(ui.max_rect().right(), bottom));
-        let button = Rect::from_min_max(pos2(row.right() - 128.0, row.top()), row.max);
-        let other = Rect::from_min_max(pos2(button.left() - 92.0, row.top()), pos2(button.left() - 8.0, row.bottom()));
+        let bottom = at.y + p.height - 12.0;
+        let row = Rect::from_min_max(pos2(at.x, bottom - 30.0), pos2(ui.max_rect().right(), bottom));
+        let button = Rect::from_min_max(pos2(row.right() - 110.0, row.top()), row.max);
+        let other = Rect::from_min_max(pos2(button.left() - 80.0, row.top()), pos2(button.left() - 8.0, row.bottom()));
         let chosen = p.chosen();
         let go = ui.add_enabled_ui(!busy && !chosen.is_empty(), |ui| main_button(ui, button, if busy { "Closing" } else { action })).inner.clicked();
         let later = ui.scope_builder(egui::UiBuilder::new().max_rect(other), |ui| text_button(ui, "Not now")).inner.clicked();
@@ -457,33 +465,33 @@ impl App {
     fn list(&mut self, ui: &mut Ui) {
         let p = palette(ui);
         let at = ui.max_rect().left_top();
-        ui.painter().text(at + vec2(10.0, 32.0), egui::Align2::LEFT_CENTER, "When power saving is on", bold(15.0), p.text);
-        ui.add_space(52.0);
+        ui.painter().text(at + vec2(10.0, 23.0), egui::Align2::LEFT_CENTER, "When power saving is on", bold(14.0), p.text);
+        ui.add_space(42.0);
         ui.spacing_mut().item_spacing.y = 0.0;
         for t in TICKS {
             let missing = t.ids.iter().all(|id| matches!(self.capabilities.get(id), Some(Capability::Unavailable(_))));
             let mut on = self.config.is_ticked(self.config.level, t);
             let text = if missing { "not available".into() } else { detail(&self.config, t) };
-            if ui.add_enabled_ui(!missing, |ui| tick_row(ui, t.label, &text, &mut on)).inner {
+            if ui.add_enabled_ui(!missing, |ui| tick_row(ui, t.label, &text, &mut on).on_hover_ui(|ui| explain(ui, t.hint)).clicked()).inner {
                 self.tick(t, on);
             }
         }
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         // About the program rather than the switch.
-        let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 38.0));
+        let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ROW));
         let part = |from: f32, to: f32| egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(from, row.top()), pos2(to, row.bottom())));
         let mut start = self.autostart;
-        if ui.scope_builder(part(row.left(), row.left() + 196.0), |ui| tick_row(ui, "Start with Windows", "", &mut start)).inner {
+        if ui.scope_builder(part(row.left(), row.left() + 170.0), |ui| tick_row(ui, "Start with Windows", "", &mut start).clicked()).inner {
             match tm_win::set_autostart(start) {
                 Ok(()) => self.autostart = start,
                 Err(_) => self.problem = Some("Windows did not allow that.".into()),
             }
         }
-        let quit = ui.scope_builder(part(row.right() - 54.0, row.right()), |ui| text_button(ui, "Quit")).inner;
-        let update = ui.scope_builder(part(row.right() - 126.0, row.right() - 56.0), |ui| text_button(ui, "Update")).inner;
-        let command = if quit.on_hover_text("Puts your settings back and closes Travel Mode").clicked() {
+        let quit = ui.scope_builder(part(row.right() - 48.0, row.right()), |ui| text_button(ui, "Quit")).inner;
+        let update = ui.scope_builder(part(row.right() - 112.0, row.right() - 50.0), |ui| text_button(ui, "Update")).inner;
+        let command = if quit.on_hover_ui(|ui| explain(ui, "Puts your settings back and closes Travel Mode.")).clicked() {
             Command::RestoreAndQuit
-        } else if update.on_hover_text("Look for a newer version now").clicked() {
+        } else if update.on_hover_ui(|ui| explain(ui, "Looks for a newer version now. It also does this by itself.")).clicked() {
             Command::Update
         } else {
             return;
@@ -514,7 +522,7 @@ impl App {
         let steady = self.want.is_none();
         let (heavy, closed): (Vec<&str>, Vec<&str>) =
             (self.live.apps.heavy.iter().map(|h| h.name()).collect(), self.live.closed.iter().map(|c| stem(&c.path)).collect());
-        let (intro, all) = if self.live.on { ("Using the most: ", heavy) } else { ("Reopen ", closed) };
+        let (intro, all) = if self.live.on { ("Heaviest: ", heavy) } else { ("Reopen ", closed) };
         let note = steady && !all.is_empty();
         let up = 9.0 * ui.ctx().animate_bool_with_time(egui::Id::unique("note"), note, 0.2);
         let mut to_apps = false;
@@ -522,9 +530,9 @@ impl App {
             // As many names as fit on the line.
             let width = bar.width() - 2.0 * EDGE - 14.0;
             let color = p.accent_text.lerp_to_gamma(Color32::WHITE, t);
-            let line = |most| ui.painter().layout_no_wrap(format!("{intro}{}", names(&all, most)), theme::medium(12.5), color);
+            let line = |most| ui.painter().layout_no_wrap(format!("{intro}{}", names(&all, most)), theme::medium(12.0), color);
             let galley = (2..=4).rev().map(line).find(|l| l.size().x <= width).unwrap_or_else(|| line(1));
-            let at = Rect::from_min_size(pos2(bar.left() + EDGE, middle + 19.0), galley.size() + vec2(14.0, 4.0));
+            let at = Rect::from_min_size(pos2(bar.left() + EDGE, middle + 13.0), galley.size() + vec2(14.0, 4.0));
             let r = ui.interact(at.expand2(vec2(6.0, 2.0)), egui::Id::unique("apps"), egui::Sense::click());
             if r.hovered() || r.has_focus() {
                 ui.painter().rect_filled(r.rect, 6.0, color.gamma_multiply(0.16));
@@ -543,7 +551,7 @@ impl App {
                 self.show_page(Page::Apps(p));
             }
         }
-        line(-10.0 - up, if on { "Power saving" } else { "Normal" }, bold(20.0), text);
+        line(-9.0 - up, if on { "Power saving" } else { "Normal" }, bold(18.0), text);
         let r = &self.live.reading;
         let battery = match (r.percent, r.runtime_from(self.live.average_mw, self.config.reserve_percent)) {
             (Some(v), Runtime::Estimate { minutes, .. }) => format!("{v}% battery, {} left", duration_label(minutes)),
@@ -552,15 +560,15 @@ impl App {
             _ => String::new(),
         };
         match &self.problem {
-            Some(s) => line(13.0 - up, s, theme::medium(12.5), p.alert.lerp_to_gamma(Color32::WHITE, t)),
-            None => line(13.0 - up, &battery, FontId::proportional(13.0), small),
+            Some(s) => line(11.0 - up, s, theme::medium(12.5), p.alert.lerp_to_gamma(Color32::WHITE, t)),
+            None => line(11.0 - up, &battery, FontId::proportional(12.5), small),
         }
-        let toggle = Rect::from_center_size(pos2(bar.right() - EDGE - 32.0, middle - up), vec2(64.0, 34.0));
+        let toggle = Rect::from_center_size(pos2(bar.right() - EDGE - 28.0, middle - up), vec2(56.0, 30.0));
         let ready = self.loaded;
         if ui.add_enabled_ui(ready, |ui| switch(ui, toggle, on, t)).inner.clicked() {
             self.set(!on);
         }
-        let cog = Rect::from_center_size(pos2(toggle.left() - 32.0, middle - up), vec2(36.0, 36.0));
+        let cog = Rect::from_center_size(pos2(toggle.left() - 26.0, middle - up), vec2(32.0, 32.0));
         let settings = matches!(self.page, Page::Settings);
         if gear(ui, cog, self.open && settings, if settings { rolled } else { 0.0 }, small).clicked() {
             self.offer = false;

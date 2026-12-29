@@ -119,26 +119,29 @@ const SLEEP_WHEN_IDLE: (SettingId, Choice) = (SettingId::SleepTimeout, Choice::A
 /// One tick box in the panel. It stands for one or more settings.
 pub struct Tick {
     pub label: &'static str,
+    /// Shown when pointed at.
+    pub hint: &'static str,
     pub ids: &'static [SettingId],
 }
 pub const TICKS: &[Tick] = {
     use SettingId::*;
     &[
-        Tick { label: "Turn Wi-Fi off", ids: &[WifiRadio] },
-        Tick { label: "Turn Bluetooth off", ids: &[BluetoothRadio] },
-        Tick { label: "Dim the screen", ids: &[Brightness] },
-        Tick { label: "Turn the screen off when idle", ids: &[DisplayTimeout] },
-        Tick { label: "Sleep when idle", ids: &[SleepTimeout] },
-        Tick { label: "Lower the refresh rate", ids: &[RefreshRate] },
+        Tick { label: "Turn Wi-Fi off", hint: "Turns the Wi-Fi radio off. It comes back when you switch power saving off.", ids: &[WifiRadio] },
+        Tick { label: "Turn Bluetooth off", hint: "Turns the Bluetooth radio off, and with it a Bluetooth mouse or headset. It comes back afterwards.", ids: &[BluetoothRadio] },
+        Tick { label: "Dim the screen", hint: "The screen is one of the biggest users. You can still change the brightness with the keyboard.", ids: &[Brightness] },
+        Tick { label: "Turn the screen off when idle", hint: "Turns the screen off when you have not touched anything for a while. Films keep it on.", ids: &[DisplayTimeout] },
+        Tick { label: "Sleep when idle", hint: "Puts the laptop to sleep when nobody uses it. This can interrupt downloads.", ids: &[SleepTimeout] },
+        Tick { label: "Lower the refresh rate", hint: "Draws the screen less often. 48 times a second suits films, which have 24 pictures a second.", ids: &[RefreshRate] },
         Tick {
-            label: "Run slower",
+            label: "Slow the processor",
+            hint: "No short bursts of top speed, and work goes to the small, frugal cores first. Heavy work takes longer. Films and browsing are fine.",
             ids: &[
                 PowerMode, ProcessorEpp, ProcessorEppClass1, ProcessorBoost, ProcessorMax, ProcessorMaxClass1, SchedulingPolicy, ShortSchedulingPolicy,
                 PcieLinkPower, WifiPowerSaving,
             ],
         },
-        Tick { label: "Slow down background apps", ids: &[ProcessEfficiency] },
-        Tick { label: "Windows Energy Saver", ids: &[EnergySaverThreshold] },
+        Tick { label: "Slow down background apps", hint: "Asks Windows to run apps you are not using gently. The app in front and anything playing sound are left alone.", ids: &[ProcessEfficiency] },
+        Tick { label: "Windows Energy Saver", hint: "Windows' own saver. It holds back background activity and some visual effects.", ids: &[EnergySaverThreshold] },
     ]
 };
 
@@ -319,7 +322,7 @@ impl Config {
             c.left_click = LeftClick::Settings;
         }
         if version < 5 && c.level == MAX_LEVEL {
-            // New savings start ticked. The core choice is part of "Run slower"
+            // New savings start ticked. The core choice is part of "Slow the processor"
             // and follows its box.
             use SettingId::*;
             let slower = TICKS.iter().find(|t| t.ids.contains(&PowerMode)).is_some_and(|t| c.is_ticked(MAX_LEVEL, t));
