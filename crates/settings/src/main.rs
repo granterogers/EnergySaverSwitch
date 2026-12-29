@@ -245,10 +245,10 @@ impl App {
         // Room for a third line below the other two.
         let up = 9.0 * ui.ctx().animate_bool_with_time(egui::Id::unique("note"), note.is_some(), 0.2);
         if let Some(g) = note {
-            let text = format!("{} chip in use by {}", g.chip, g.names(2));
-            let mut job = egui::text::LayoutJob::simple_singleline(text, theme::medium(12.5), Color32::WHITE);
-            job.wrap = egui::text::TextWrapping::truncate_at_width(bar.width() - 2.0 * EDGE);
-            let galley = ui.painter().layout_job(job);
+            // As many names as fit on the line.
+            let width = bar.width() - 2.0 * EDGE;
+            let line = |most| ui.painter().layout_no_wrap(format!("Using {}: {}", g.chip, g.names(most)), theme::medium(12.5), Color32::WHITE);
+            let galley = (2..=4).rev().map(line).find(|l| l.size().x <= width).unwrap_or_else(|| line(1));
             ui.painter().galley(pos2(bar.left() + EDGE, middle + 29.0 - galley.size().y / 2.0), galley, Color32::WHITE);
         }
         line(-10.0 - up, if on { "Power saving" } else { "Normal" }, bold(20.0), text);
