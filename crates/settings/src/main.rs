@@ -579,6 +579,14 @@ impl eframe::App for App {
         let p = palette(ui);
         let ctx = ui.ctx().clone();
         self.watch(&ctx);
+        if let Ok(f) = std::env::var("TM_TRACE") {
+            use std::io::Write;
+            let (ev, t, hover) = ui.input(|i| (format!("{:?}", i.events), i.time, i.pointer.latest_pos()));
+            if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(f) {
+                let step = if let Page::Apps(p) = &self.page { format!("step {} since {}", p.step as u8, p.since.is_some()) } else { "settings".into() };
+                let _ = writeln!(f, "event: {t:.3} {step} open {} left {} cover {} {hover:?} why {:?} {ev}", self.open, self.left, self.cover.1, ctx.repaint_causes().iter().map(|c| c.to_string()).collect::<Vec<_>>());
+            }
+        }
         if self.offer && !self.open && self.next.is_none() && self.want.is_none() {
             if let Some(p) = self.picker() {
                 self.offer = false;

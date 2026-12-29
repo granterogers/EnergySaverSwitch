@@ -1,0 +1,24 @@
+name: Trial
+on: push
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: trial
+      - run: rustup target add x86_64-pc-windows-msvc
+      - env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --workspace --locked --target x86_64-pc-windows-msvc
+      - shell: pwsh
+        env:
+          TM_TRACE: ${{ runner.temp }}/trace.txt
+        run: ./tests/smoke.ps1 -Bin target/x86_64-pc-windows-msvc/release
+      - if: always()
+        shell: pwsh
+        run: Get-Content "$env:RUNNER_TEMP/trace.txt" -Tail 900 | Where-Object { $_ -match "step 1" -or $_ -match "since true" }
