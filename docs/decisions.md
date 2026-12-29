@@ -49,7 +49,7 @@ This is best effort across several Windows interfaces, not an atomic transaction
 | External display brightness | Needs DDC/CI, which is unreliable through docks |
 | Detecting a power bank or USB-C wattage | No documented interface for ordinary apps. Shown as "source type unknown". |
 | Pausing apps, or closing them unasked | Risks losing work. Efficiency mode is used, and closing is a choice. |
-| OmniCorrect integration | Its configuration interface has not been examined. The general advice is on the Graphics page. |
+| OmniCorrect integration | Its configuration interface has not been examined. |
 | MSR, undervolting, drivers, elevation | Out of scope by requirement |
 
 ## What has been verified
@@ -65,8 +65,12 @@ Automatically, on every push, on Windows Server and Windows 11 virtual machines:
 
 With a simulated laptop: a crash before every single write, denied, unsupported and silently ignored changes, missing devices, damaged files, battery arithmetic and rules.
 
-On one physical Windows 11 laptop: reading every supported setting, and and, with version 0.1, changing and restoring power mode, screen timeout and brightness.
+On one physical Windows 11 laptop: reading every supported setting, and changing and restoring them, including Wi-Fi, Bluetooth and the refresh rate, which took about 8 seconds in all. [Measured savings](trayhub/README.md#what-it-saves).
 
-**Not verified:** changing the refresh rate or radios, whether the efficient-core preference or slower background apps save anything, Energy Saver and the processor preferences, battery drain readings and runtime, Modern Standby, GPU figures on a hybrid laptop, coexistence with Dell Optimizer, whether processor preferences take effect while a power mode other than Balanced is chosen, and **any energy saving**. The default settings are a starting point, not a measured optimum. [Testing](testing.md) covers how to settle these.
+**Not verified:** what each setting saves on its own, whether processor preferences take effect while a power mode other than Balanced is chosen, Modern Standby drain, and coexistence with Dell Optimizer.
+
+**Known fault in 0.10.0:** Wi-Fi or Bluetooth turned back on by hand while saving is on goes off again after sleep or a change of screens, because its value then equals the saved original.
+
+The default settings are a starting point, not a measured optimum. [Testing](testing.md) covers how to settle these.
 - **Updates.** The installed copy reads `download/latest.json` on the default branch, compares versions, and checks the installer's SHA-256 before running it. It installs only while nothing is changed and no window is open. Whoever can push to this repository can therefore run code on every computer with Travel Mode, so protect the account with two-factor sign-in. Releases are offered by `packaging/publish.py`, only after the Windows tests pass.
 - **Radios follow late.** Windows confirms a Wi-Fi or Bluetooth switch before the radio reports its new state. Version 0.6 took that for a refusal and dropped the record of the original, so the radio stayed off. The record now stays, the switch is repeated until Windows reports it, and the tray keeps retrying after Off.

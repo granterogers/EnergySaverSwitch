@@ -10,7 +10,7 @@ A Windows 11 tray utility with one job: save as much power as you choose, then p
 - **Works on a power bank.** It saves energy when plugged in too.
 - **No administrator rights, no telemetry.** It contacts only GitHub, to look for new versions, and setting `"auto_update": false` in `config.json` stops that.
 
-Status: 0.10.0. Tried on one physical laptop, where version 0.1 changed and restored power mode, screen timeout and brightness cleanly. In one hour-long test there, version 0.2 drew 19.7 W instead of 24.5 W, about 20% less. Later additions have not been measured. See [what has been verified](docs/decisions.md#what-has-been-verified) before relying on it.
+Status: 0.10.0. Tried on one physical laptop, where everything it changed came back. In one hour-long test there, version 0.2 drew 19.7 W instead of 24.5 W, about 20% less. Later versions have had only short measurements. See [what has been verified](docs/decisions.md#what-has-been-verified) before relying on it.
 
 ## Install
 
@@ -53,4 +53,4 @@ powershell packaging/package.ps1 -Bin target/release
 | `crates/win` | Documented Windows interfaces |
 | `crates/tray` | `travelmode.exe`, the tray icon and command line |
 | `crates/settings` | `travelmode-settings.exe`, which runs only while its window is open |
-| `docs` | [Decisions](docs/decisions.md), [testing](docs/testing.md), [recovery](docs/recovery.md) |
+| `docs` | [Decisions](docs/decisions.md), [testing](docs/testing.md), [recovery](docs/recovery.md), [using it from TrayHub](docs/trayhub/README.md) |
