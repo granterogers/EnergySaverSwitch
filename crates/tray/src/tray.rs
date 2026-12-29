@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use tm_core::battery::{tooltip, Estimator, Reading, Usage};
 use tm_core::command::{Command, AVERAGE_TAG, MESSAGE_TAG, PANEL_TITLE, WINDOW_CLASS};
 use tm_core::update::{EVERY_SECONDS, RETRY_SECONDS};
-use tm_core::apps::GraphicsUse;
+use tm_core::apps::{names, AppsUse, Closed};
 use tm_core::config::{Config, LeftClick, Paths, Profile, NORMAL_ID};
 use tm_core::engine::{now, Engine, Intent, Outcome, Report, State};
 use tm_core::icon::Mark;
@@ -35,7 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_DONE: u32 = WM_APP + 2;
 const WM_UPDATE: u32 = WM_APP + 3;
-const WM_GRAPHICS: u32 = WM_APP + 4;
+const WM_APPS: u32 = WM_APP + 4;
 const RETRIES: u8 = 20;
 const TIMER_SAMPLE: usize = 1;
 const TIMER_BOOST: usize = 2;
@@ -223,9 +223,9 @@ impl App {
         }
     }
 
-    /// Looks at the dedicated graphics chip in a helper process: doing it here
-    /// would load graphics drivers into a program that runs all day.
-    fn look_at_graphics(&mut self, tell: bool) {
+    /// Finds the costly apps in a helper process: doing it here would load
+    /// graphics drivers into a program that runs all day.
+    fn look_at_apps(&mut self, tell: bool) {
         if self.looking || self.state.active == NORMAL_ID {
             return;
         }
@@ -234,21 +234,54 @@ impl App {
         std::thread::spawn(move || {
             let ok = run_helper();
             unsafe {
-                let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_GRAPHICS, WPARAM(usize::from(tell && ok)), LPARAM(0));
+                let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_APPS, WPARAM(usize::from(tell && ok)), LPARAM(0));
             }
         });
     }
 
-    fn looked_at_graphics(&mut self, tell: bool) {
+    fn looked_at_apps(&mut self, tell: bool) {
         self.looking = false;
         if self.state.active == NORMAL_ID {
-            let _ = std::fs::remove_file(self.paths.graphics()); // switched off meanwhile
+            let _ = std::fs::remove_file(self.paths.apps()); // switched off meanwhile
             return;
         }
-        if let Some(g) = GraphicsUse::load(&self.paths.graphics()).filter(|g| tell && self.config.notify_on_switch && !g.apps.is_empty()) {
-            let title = format!("Apps are using the {} chip", g.chip);
-            self.notify(&title, &format!("{}. It drains the battery while they do. Close any you do not need.", g.names(3)), false);
+        // The open window shows them by itself.
+        if !tell || !self.config.notify_on_switch || tm_win::is_open(PANEL_TITLE) {
+            return;
         }
+        if let Some(u) = AppsUse::load(&self.paths.apps()).filter(|u| !u.heavy.is_empty()) {
+            let all: Vec<&str> = u.heavy.iter().map(|h| h.name()).collect();
+            self.notify("Some apps use a lot of power", &format!("{}. Click the Travel Mode icon to choose what to close.", names(&all, 3)), false);
+        }
+    }
+
+    /// Closing waits for the apps, so it has a thread of its own. What is gone
+    /// is remembered until the user has it back.
+    fn close_apps(&self, paths: Vec<String>, force: bool) {
+        let file = self.paths.closed();
+        std::thread::spawn(move || {
+            let gone = tm_win::close_apps(&paths, force);
+            let _one = CLOSED.lock().unwrap();
+            let mut all: Vec<Closed> = store::load(&file).ok().flatten().unwrap_or_default();
+            all.retain(|c| !gone.iter().any(|g| g.path.eq_ignore_ascii_case(&c.path)));
+            all.extend(gone.into_iter().filter(|c| Closed::can_reopen(&c.path)));
+            let _ = store::save(&file, &all);
+        });
+    }
+
+    fn reopen_apps(&self, paths: Vec<String>) {
+        let file = self.paths.closed();
+        std::thread::spawn(move || {
+            let all: Vec<Closed> = {
+                let _one = CLOSED.lock().unwrap();
+                let all = store::load(&file).ok().flatten().unwrap_or_default();
+                let _ = store::save(&file, &Vec::<Closed>::new());
+                all
+            };
+            for c in all.iter().filter(|c| paths.contains(&c.path)) {
+                tm_win::reopen(c);
+            }
+        });
     }
 
     /// Whether this mode slows apps that are in the background.
@@ -521,7 +554,9 @@ impl App {
             Command::BoostMinutes(m) => self.submit(Job::Boost((m > 0).then(|| now() + u64::from(m.min(1440)) * 60), None)),
             Command::EndBoost => self.submit(Job::EndBoost),
             Command::Restore => self.choose(NORMAL_ID.into()),
-            Command::Graphics => self.look_at_graphics(false),
+            Command::LookAtApps => self.look_at_apps(false),
+            Command::CloseApps { paths, force } => self.close_apps(paths, force),
+            Command::ReopenApps(paths) => self.reopen_apps(paths),
             Command::Update if update::installed() => self.check_for_update(true),
             Command::Update => self.notify("This copy does not update itself", "Only the installed version does.", false),
             Command::RestoreAndQuit => self.submit(Job::Quit(false)),
@@ -602,9 +637,9 @@ fn finished(done: Done) {
                     a.notify(&title, text, false);
                 }
                 if a.state.active == NORMAL_ID {
-                    let _ = std::fs::remove_file(a.paths.graphics());
+                    let _ = std::fs::remove_file(a.paths.apps());
                 } else {
-                    a.look_at_graphics(true);
+                    a.look_at_apps(true);
                 }
             });
         }
@@ -628,15 +663,17 @@ fn finished(done: Done) {
     });
 }
 
-/// The helper that looks at the graphics chip, while it runs. It only reads,
+static CLOSED: Mutex<()> = Mutex::new(());
+
+/// The helper that looks at the running apps, while it runs. It only reads,
 /// so it can be ended at any time.
 static HELPER: Mutex<Option<std::process::Child>> = Mutex::new(None);
 
 fn run_helper() -> bool {
-    let started = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--graphics").spawn());
+    let started = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--apps").spawn());
     let Ok(child) = started else { return false };
     *HELPER.lock().unwrap() = Some(child);
-    for _ in 0..200 {
+    for _ in 0..400 {
         std::thread::sleep(std::time::Duration::from_millis(100));
         match HELPER.lock().unwrap().as_mut().map(|c| c.try_wait()) {
             Some(Ok(None)) => {}
@@ -723,8 +760,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with(|a| a.checked(c));
             LRESULT(0)
         }
-        WM_GRAPHICS => {
-            with(|a| a.looked_at_graphics(wp.0 != 0));
+        WM_APPS => {
+            with(|a| a.looked_at_apps(wp.0 != 0));
             LRESULT(0)
         }
         WM_TIMER => {

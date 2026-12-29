@@ -497,11 +497,49 @@ fn only_apps_nobody_is_using_are_slowed() {
 }
 
 #[test]
-fn graphics_use_names_apps_and_hides_windows() {
-    use tm_core::apps::GraphicsUse;
-    let mb = |n: &str, m: u64| (n.to_string(), m << 20);
-    let g = GraphicsUse::new("NVIDIA", vec![mb("dwm.exe", 52), mb("Small.exe", 76), mb("Big.exe", 3919), mb("big.exe", 0), mb("Mid.exe", 633), mb("Small.exe", 9)]);
-    assert_eq!(g.apps, ["Big", "Mid", "Small"]);
-    assert_eq!((g.names(1), g.names(2), g.names(3)), ("Big and 2 more".into(), "Big, Mid and 1 more".into(), "Big, Mid and Small".into()));
-    assert_eq!(GraphicsUse::new("NVIDIA", vec![mb("dwm.exe", 52)]).names(3), "");
+fn heavy_apps_are_whole_apps_and_the_worst_come_first() {
+    use tm_core::apps::*;
+    let a = |pid, parent, created, path: &str| App { pid, parent, created, path: path.into() };
+    let all = [
+        a(10, 1, 1, r"C:\Launcher\Launcher.exe"),
+        a(20, 10, 5, r"C:\Chat\Chat.exe"),
+        a(21, 20, 6, r"C:\Edge\msedgewebview2.exe"),
+        a(22, 21, 7, r"C:\Edge\msedgewebview2.exe"),
+        a(30, 10, 5, r"C:\Voice\Voice.exe"),
+        a(31, 30, 6, r"C:\Voice\bin\Voice-AI.exe"),
+        a(40, 10, 5, r"C:\Office\Letter.exe"),
+        a(50, 30, 2, r"C:\Voice\Older.exe"), // its parent's number was used again
+        a(60, 1, 3, r"C:\Idle\Idle.exe"),
+    ];
+    let of = |pid| groups(&all).iter().find(|g| g[0].pid == pid).map(|g| g.iter().map(|x| x.pid).collect::<Vec<_>>());
+    assert_eq!(of(20), Some(vec![20, 21, 22]), "web content belongs to its app");
+    assert_eq!(of(30), Some(vec![30, 31]));
+    assert_eq!(of(10), Some(vec![10]), "closing a launcher must not take a letter with it");
+    assert_eq!((of(40), of(50)), (Some(vec![40]), Some(vec![50])));
+
+    let work = |pid| match pid {
+        22 => Work { cores: 0.6, ..Default::default() },
+        31 => Work { cores: 0.01, graphics: 0.0, memory: 3919 << 20 },
+        40 => Work { cores: 0.03, ..Default::default() },
+        50 => Work { memory: 4 << 20, ..Default::default() },
+        _ => Work::default(),
+    };
+    let u = AppsUse::new("NVIDIA", &all, work);
+    assert_eq!(u.heavy.iter().map(Heavy::name).collect::<Vec<_>>(), ["Chat", "Voice", "Letter"]);
+    assert_eq!(u.on_chip, ["Voice", "Older"]);
+    assert_eq!(u.heavy.iter().map(|h| h.why("NVIDIA")).collect::<Vec<_>>(), ["Very busy", "NVIDIA, 3.8 GB", "A little busy"]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("apps.json");
+    u.save(&path).unwrap();
+    assert_eq!(AppsUse::load(&path), Some(u));
+}
+
+#[test]
+fn app_names_read_well() {
+    use tm_core::apps::*;
+    assert_eq!(names(&[], 3), "");
+    assert_eq!((names(&["A"], 1), names(&["A", "B", "C"], 1)), ("A".into(), "A and 2 more".into()));
+    assert_eq!((names(&["A", "B", "C"], 2), names(&["A", "B", "C"], 3)), ("A, B and 1 more".into(), "A, B and C".into()));
+    assert_eq!(stem(r"C:\x\WhatsApp.Root.exe"), "WhatsApp.Root");
+    assert!(Closed::can_reopen(r"C:\x\Chat.exe") && !Closed::can_reopen(r"C:\x\pythonw.exe"));
 }

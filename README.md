@@ -4,17 +4,17 @@ A Windows 11 tray utility with one job: save as much power as you choose, then p
 
 - **Click the tray icon** for one switch: Normal or Power saving.
 - **The gear** rolls up tick boxes for what the switch does: Wi-Fi off, Bluetooth off, a dimmer screen, slower background apps and so on. Sleep when idle starts unticked.
-- **Two graphics chips?** While it is on, it names the apps using the second one, because they can keep it awake. It never closes them.
+- **Costly apps.** Once it is on, it watches for ten seconds and lists up to five apps that probably use the most power. It closes only those you tick, remembers them for next time, and offers to open them again when you switch it off.
 - **Films keep playing.** The screen stays on while a video player asks for it.
 - **Your settings come back.** Every original is saved before anything changes, and survives crashes and restarts. Changes you make yourself while travelling are kept.
 - **Works on a power bank.** It saves energy when plugged in too.
 - **No administrator rights, no telemetry.** It contacts only GitHub, to look for new versions, and setting `"auto_update": false` in `config.json` stops that.
 
-Status: 0.9.1. Tried on one physical laptop, where version 0.1 changed and restored power mode, screen timeout and brightness cleanly. In one hour-long test there, version 0.2 drew 19.7 W instead of 24.5 W, about 20% less. Later additions have not been measured. See [what has been verified](docs/decisions.md#what-has-been-verified) before relying on it.
+Status: 0.10.0. Tried on one physical laptop, where version 0.1 changed and restored power mode, screen timeout and brightness cleanly. In one hour-long test there, version 0.2 drew 19.7 W instead of 24.5 W, about 20% less. Later additions have not been measured. See [what has been verified](docs/decisions.md#what-has-been-verified) before relying on it.
 
 ## Install
 
-Run `TravelMode-0.9.1-setup.exe`, or unzip the portable version anywhere. Both are produced by the Windows workflow. They are not code-signed, so Windows SmartScreen may warn, and a managed computer may block them until its administrators approve.
+Run `TravelMode-0.10.0-setup.exe`, or unzip the portable version anywhere. Both are produced by the Windows workflow. They are not code-signed, so Windows SmartScreen may warn, and a managed computer may block them until its administrators approve.
 
 ## Command line
 

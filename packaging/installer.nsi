@@ -94,6 +94,8 @@ Section "Uninstall"
   ${EndIf}
   RMDir /r "$LOCALAPPDATA\TravelMode\data\update"
   Delete "$LOCALAPPDATA\TravelMode\data\update.json*"
+  Delete "$LOCALAPPDATA\TravelMode\data\apps.json"
+  Delete "$LOCALAPPDATA\TravelMode\data\closed.json*"
   Delete "$LOCALAPPDATA\TravelMode\data\graphics.json"
   ; Windows holds the file for a moment after the program ends.
   ${For} $1 1 50

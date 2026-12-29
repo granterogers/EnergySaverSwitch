@@ -201,6 +201,52 @@ $ui = $null
 }
 $app | Stop-Process -ErrorAction SilentlyContinue
 
+# Costly apps: one closes when asked, the other only hides
+$folder = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\heavy"
+foreach ($name in "Polite", "Stubborn") {
+  $refuse = if ($name -eq "Stubborn") { "f.FormClosing += (s, e) => { e.Cancel = true; f.Hide(); };" }
+  Set-Content "$folder\$name.cs" @"
+using System.Threading; using System.Windows.Forms;
+static class P { [System.STAThread] static void Main() {
+  new Thread(() => { while (true) { } }) { IsBackground = true }.Start();
+  var f = new Form { Text = "$name", Width = 240, Height = 140 }; $refuse Application.Run(f); } }
+"@
+  powershell -NoProfile -Command "Add-Type -TypeDefinition (Get-Content '$folder\$name.cs' -Raw) -ReferencedAssemblies System.Windows.Forms -OutputAssembly '$folder\$name.exe' -OutputType WindowsApplication"
+  Start-Process "$folder\$name.exe" -WindowStyle Minimized
+}
+$apps = "$env:TRAVELMODE_DATA\apps.json"; $closed = "$env:TRAVELMODE_DATA\closed.json"
+function Runs($name) { [bool](Get-Process $name -ErrorAction SilentlyContinue) }
+function Gone { @(Get-Content $closed -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.path) } | Sort-Object) -join " " }
+Start-Sleep 2; Quiet
+$ui = Open-Panel 0x400; Start-Sleep 3
+Click $ui 326 46
+Check "costly apps are offered after switching on" (WaitFor { (WaitFor { Test-Path $apps }) -and ((Edges)[3] - (Edges)[1]) -gt 200 })
+Start-Sleep 1; Shot "apps"
+$heavy = @((Get-Content $apps -Raw | ConvertFrom-Json).heavy | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.path) })
+"Heaviest: $($heavy -join ', ')"
+Check "both busy programs are in the list" ("Polite" -in $heavy -and "Stubborn" -in $heavy)
+$button = 38 * $heavy.Count + 106
+foreach ($name in "Polite", "Stubborn") { Click $ui 100 (89 + 38 * [array]::IndexOf($heavy, $name)) }
+Shot "apps-ticked"
+Click $ui 304 $button
+Check "one closes when asked" (WaitFor { -not (Runs "Polite") })
+Check "the other is left running" (Runs "Stubborn")
+Check "what closed is remembered" (WaitFor { (Gone) -eq "Polite" })
+Start-Sleep 3; Shot "apps-force"
+Click $ui 304 $button
+Check "forcing ends the other" (WaitFor { -not (Runs "Stubborn") })
+Check "nothing else was closed" (@($heavy | Where-Object { $_ -notin "Polite", "Stubborn" -and -not (Runs $_) }).Count -eq 0)
+[void](WaitFor { ((Edges)[3] - (Edges)[1]) -lt 100 -and (Gone) -eq "Polite Stubborn" }); Start-Sleep 1
+Check "they are ticked next time" (@((Get-Content $config -Raw | ConvertFrom-Json).close_apps).Count -eq 2)
+Click $ui 326 40
+Check "switching off offers them again" (WaitFor { ((Edges)[3] - (Edges)[1]) -gt 200 })
+Start-Sleep 1; Shot "apps-reopen"
+Click $ui 304 182
+Check "and they start again" (WaitFor { (Runs "Polite") -and (Runs "Stubborn") -and (Gone) -eq "" })
+Check "with the plan as it was" (WaitFor { (Plan) -eq $before })
+[void]$ui.CloseMainWindow(); [void]$ui.WaitForExit(15000); $ui = $null
+Get-Process Polite, Stubborn -ErrorAction SilentlyContinue | Stop-Process -Force
+
 # A click brings an app forward and back to full speed. A click elsewhere slows it.
 # Other windows out of the way: they take the focus, and what the app in front
 # started is spared with it, which here includes this test.

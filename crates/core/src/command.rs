@@ -16,8 +16,12 @@ pub enum Command {
     BoostMinutes(u32),
     EndBoost,
     Restore,
-    /// See again which apps use the dedicated graphics chip.
-    Graphics,
+    /// See again which apps cost the most.
+    LookAtApps,
+    /// Close these programs, by path. Forcing ends those that stay.
+    CloseApps { paths: Vec<String>, force: bool },
+    /// Start those of the closed programs again and forget the others.
+    ReopenApps(Vec<String>),
     /// Look for a newer version now.
     Update,
     /// Restore and exit, used by the uninstaller.

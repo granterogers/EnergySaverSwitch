@@ -27,7 +27,7 @@ mod window;
 mod wmi;
 
 #[cfg(windows)]
-pub use {gpu::graphics_use, os::*, update::*, window::*};
+pub use {gpu::apps_use, os::*, process::{close_apps, reopen, still_running}, update::*, window::*};
 
 #[cfg(not(windows))]
 mod preview;
@@ -38,7 +38,10 @@ pub use preview::*;
 fn _facade_is_complete() {
     let _: fn() -> Box<dyn Backend> = backend;
     let _: fn() -> Reading = read_battery;
-    let _: fn() -> Option<tm_core::apps::GraphicsUse> = graphics_use;
+    let _: fn(std::time::Duration) -> tm_core::apps::AppsUse = apps_use;
+    let _: fn(&[String], bool) -> Vec<tm_core::apps::Closed> = close_apps;
+    let _: fn(&tm_core::apps::Closed) -> bool = reopen;
+    let _: fn(&[String]) -> Vec<String> = still_running;
     let _: fn(&Command) -> bool = send_command;
     let _: fn() -> Vec<u32> = refresh_rates;
     let _: fn() -> Option<String> = effective_power_mode;

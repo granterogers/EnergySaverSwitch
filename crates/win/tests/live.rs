@@ -50,7 +50,7 @@ fn real_windows() {
         let four = about.split("possible setting index: ").find(|s| s.starts_with("004")).unwrap_or_default();
         assert!(about.contains(name) && four.contains("prefer efficient processors"), "{about}");
     }
-    println!("graphics {:?}", tm_win::graphics_use());
+    println!("graphics {:?}", tm_win::apps_use(std::time::Duration::from_secs(2)));
 
     // These exist on every supported Windows version.
     for id in [PowerMode, DisplayTimeout, ProcessorMax, ProcessorEpp, SleepTimeout, EnergySaverThreshold] {

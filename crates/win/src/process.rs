@@ -1,16 +1,19 @@
 //! Finding apps and asking Windows to run them efficiently (EcoQoS).
 use crate::os::map;
-use tm_core::apps::{resting, Process};
+use tm_core::apps::{groups, resting, App, Closed, Process};
 use tm_core::backend::BackendError;
-use windows::core::{Interface, BOOL, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, LPARAM};
+use tm_core::catalog::is_protected_process;
+use windows::core::{w, Interface, BOOL, HSTRING, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::Media::Audio::*;
+use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows::Win32::System::Threading::*;
-use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetForegroundWindow, GetWindowThreadProcessId};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::*;
 
 type R<T> = Result<T, BackendError>;
 
@@ -73,13 +76,7 @@ pub fn background() -> Vec<String> {
     let all = list();
     let mut busy = in_front();
     busy.extend(audible().unwrap_or_default());
-    let mut windows = [0u16; 260];
-    let n = unsafe { GetSystemWindowsDirectoryW(Some(&mut windows)) } as usize;
-    let windows = String::from_utf16_lossy(&windows[..n.min(windows.len())]).to_ascii_lowercase() + "\\";
-    let session = |pid| {
-        let mut s = 0;
-        unsafe { ProcessIdToSessionId(pid, &mut s).is_ok().then_some(s) }
-    };
+    let system = system_folder();
     let ours = session(std::process::id());
     resting(&all, &busy)
         .into_iter()
@@ -87,13 +84,145 @@ pub fn background() -> Vec<String> {
         .filter_map(|p| {
             // Fails for anything with more rights than we have.
             let h = open(p.pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION).ok()?;
-            let mut path = [0u16; 1024];
-            let mut n = path.len() as u32;
-            unsafe { QueryFullProcessImageNameW(h.0, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n).ok()? };
-            let path = String::from_utf16_lossy(&path[..n as usize]).to_ascii_lowercase();
-            if path.starts_with(&windows) { None } else { target(p, &h) }
+            if path(&h)?.to_ascii_lowercase().starts_with(&system) { None } else { target(p, &h) }
         })
         .collect()
+}
+
+fn system_folder() -> String {
+    let mut windows = [0u16; 260];
+    let n = unsafe { GetSystemWindowsDirectoryW(Some(&mut windows)) } as usize;
+    String::from_utf16_lossy(&windows[..n.min(windows.len())]).to_ascii_lowercase() + "\\"
+}
+
+fn session(pid: u32) -> Option<u32> {
+    let mut s = 0;
+    unsafe { ProcessIdToSessionId(pid, &mut s).is_ok().then_some(s) }
+}
+
+fn path(h: &Handle) -> Option<String> {
+    let mut path = [0u16; 1024];
+    let mut n = path.len() as u32;
+    unsafe { QueryFullProcessImageNameW(h.0, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n).ok()? };
+    Some(String::from_utf16_lossy(&path[..n as usize]))
+}
+
+/// Programs the user could close: theirs, in this session, and not part of
+/// Windows, its protection or the computer's own tools.
+pub fn user_apps() -> Vec<App> {
+    let system = system_folder();
+    let ours = session(std::process::id());
+    list()
+        .into_iter()
+        .filter(|p| p.pid != 0 && !is_protected_process(&p.name) && session(p.pid) == ours)
+        .filter_map(|p| {
+            let h = open(p.pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE).ok()?;
+            let path = path(&h)?;
+            let low = path.to_ascii_lowercase();
+            if low.starts_with(&system) || low.contains("\\dell\\") {
+                return None;
+            }
+            Some(App { pid: p.pid, parent: p.parent, created: created(&h).ok()?, path })
+        })
+        .collect()
+}
+
+/// Processor time used so far, in units of 100 ns.
+pub fn busy_time(pid: u32) -> Option<u64> {
+    let h = open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?;
+    let mut t = [FILETIME::default(); 4];
+    let [c, e, k, u] = &mut t;
+    unsafe { GetProcessTimes(h.0, c, e, k, u).ok()? };
+    let n = |f: &FILETIME| u64::from(f.dwHighDateTime) << 32 | u64::from(f.dwLowDateTime);
+    Some(n(k) + n(u))
+}
+
+/// The main programs among these paths that still run, each with its parts.
+fn running_groups(paths: &[String]) -> Vec<Vec<App>> {
+    let all = user_apps();
+    let wanted = |a: &App| paths.iter().any(|p| p.eq_ignore_ascii_case(&a.path));
+    groups(&all).into_iter().filter(|g| wanted(g[0])).map(|g| g.into_iter().cloned().collect()).collect()
+}
+
+/// Which of these programs still run.
+pub fn still_running(paths: &[String]) -> Vec<String> {
+    let g = running_groups(paths);
+    paths.iter().filter(|p| g.iter().any(|g| g[0].path.eq_ignore_ascii_case(p))).cloned().collect()
+}
+
+/// Asks programs to close, as a click on their X does, or ends them. Waits a
+/// few seconds and returns those that are gone.
+pub fn close_apps(paths: &[String], force: bool) -> Vec<Closed> {
+    let before = running_groups(paths);
+    let known: Vec<Closed> = before.iter().map(|g| Closed { path: g[0].path.clone(), id: store_id(g[0].pid) }).collect();
+    for g in &before {
+        let pids: Vec<u32> = g.iter().map(|a| a.pid).collect();
+        if force {
+            // The main program first, or it might start its parts again.
+            for a in g {
+                if let Ok(h) = open(a.pid, PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION) {
+                    if created(&h) == Ok(a.created) {
+                        unsafe {
+                            let _ = TerminateProcess(h.0, 1);
+                        }
+                    }
+                }
+            }
+        } else {
+            ask_to_close(&pids);
+        }
+    }
+    let mut left = still_running(paths);
+    for _ in 0..24 {
+        if left.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        left = still_running(paths);
+    }
+    let mut out: Vec<Closed> = Vec::new();
+    for c in known {
+        if !left.iter().any(|p| p.eq_ignore_ascii_case(&c.path)) && !out.iter().any(|o| o.path.eq_ignore_ascii_case(&c.path)) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn ask_to_close(pids: &[u32]) {
+    unsafe extern "system" fn each(h: HWND, pids: LPARAM) -> BOOL {
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        // Only what the user can see. Hidden windows do not expect this.
+        let owned = GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid());
+        if (*(pids.0 as *const &[u32])).contains(&pid) && IsWindowVisible(h).as_bool() && !owned {
+            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+        true.into()
+    }
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&pids as *const &[u32] as isize));
+    }
+}
+
+/// The name Windows starts a Store app by.
+fn store_id(pid: u32) -> Option<String> {
+    let h = open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?;
+    let mut text = [0u16; 512];
+    let mut n = text.len() as u32;
+    let r = unsafe { GetApplicationUserModelId(h.0, &mut n, Some(PWSTR(text.as_mut_ptr()))) };
+    (r.is_ok() && n > 1).then(|| String::from_utf16_lossy(&text[..n as usize - 1]))
+}
+
+pub fn reopen(c: &Closed) -> bool {
+    let (what, folder) = match &c.id {
+        Some(id) => (format!("shell:AppsFolder\\{id}"), None),
+        None => (c.path.clone(), std::path::Path::new(&c.path).parent().map(|p| p.display().to_string())),
+    };
+    let folder = folder.map(HSTRING::from);
+    let at = folder.as_ref().map_or(PCWSTR::null(), |f| PCWSTR(f.as_ptr()));
+    // Anything above 32 means it worked.
+    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(what), None, at, SW_SHOWMINNOACTIVE).0 as isize > 32 }
 }
 
 /// The app in front. Store apps draw inside a window that Windows owns, so the

@@ -24,6 +24,7 @@ The window draws with DirectX 12 and asks for the integrated GPU, so opening it 
 - **Slower background apps** use Windows efficiency mode (EcoQoS). Left alone: the app in front, apps with an active sound stream, every process belonging to either, everything in the Windows folder, protected and Dell processes, and anything with more rights than Travel Mode. An app that sets its own mode keeps it. Windows announces a change of the app in front, so there is no polling for that. New apps are picked up with the battery sample.
 - **Refresh rate.** 48 Hz if the panel offers it. The first time, a dialog asks whether the screen looks right and goes back after 15 seconds without an answer. The confirmed rate is remembered.
 - **Efficient cores first** sets `SCHEDPOLICY` and `SHORTSCHEDPOLICY` to "prefer efficient processors". The tests check both identifiers against the names Windows gives them.
+- **Costly apps.** Windows gives no power use per app without administrator rights, so the list is sorted by processor time, load on the graphics engines and memory held on the dedicated chip. The weights are a judgement, not a measurement. Closing sends the visible windows the same message as their X, so unsaved work is asked about. Ending an app needs a second click under a warning. Windows, protected and Dell programs never appear. A program counts as part of another only if it has the same name, lies in its folder or shows web content for it, so ending a launcher does not end what it launched. Store apps start again by their Windows name, others from their file, without the arguments they had.
 - **Sleep when idle** is off by default because it interrupts downloads and long jobs.
 
 - **The window is exactly as big as what shows.** Up to 0.9.0 it kept its full height with the upper part hidden, and tools that outline windows drew a frame around nothing. It now grows just before the list rolls up and shrinks once it is gone. Both mouse buttons on the tray icon open it, so there is no separate menu.
@@ -42,12 +43,12 @@ This is best effort across several Windows interfaces, not an atomic transaction
 |---|---|
 | Disabling a GPU, or power caps | Can break displays, docks and running work |
 | Changing another app's GPU | No official interface. Use Windows Settings. |
-| Constant GPU monitoring | Can keep the GPU awake. A helper process looks once when saving is switched on, and every 20 seconds while the window is open. |
+| Constant GPU monitoring | Can keep the GPU awake. A helper process looks for ten seconds when saving is switched on, and once a minute while the window is open. |
 | Dell, Lenovo and other thermal modes, keyboard backlight | No public interface verified for the target model |
 | HDR, dynamic refresh rate, content brightness, colour theme | Use Windows Settings |
 | External display brightness | Needs DDC/CI, which is unreliable through docks |
 | Detecting a power bank or USB-C wattage | No documented interface for ordinary apps. Shown as "source type unknown". |
-| Pausing or closing apps | Risks losing work. Efficiency mode is used instead. |
+| Pausing apps, or closing them unasked | Risks losing work. Efficiency mode is used, and closing is a choice. |
 | OmniCorrect integration | Its configuration interface has not been examined. The general advice is on the Graphics page. |
 | MSR, undervolting, drivers, elevation | Out of scope by requirement |
 

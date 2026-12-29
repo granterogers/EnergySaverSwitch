@@ -66,7 +66,7 @@
     $report += "Changed while saving:"
     $report += @(Differences $before $saving)
     $report += "Background apps slowed down: $slowed"
-    $report += "Second graphics chip: $chip"
+    $report += "Apps: $chip"
     foreach ($l in $s.last_report) { if ($l.outcome.result -in "failed", "unresolved", "skipped") { $report += "  Not done: $($l.setting), $($l.outcome.result), $($l.outcome.info | ConvertTo-Json -Compress)" } }
     $less = Watts
   } finally {

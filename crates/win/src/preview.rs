@@ -1,3 +1,4 @@
+use tm_core::apps::{AppsUse, Closed, Heavy};
 use tm_core::battery::{RawBattery, Reading};
 use tm_core::{command::Command, mock::Mock, Backend};
 
@@ -10,9 +11,19 @@ pub fn read_battery() -> Reading {
     r.energy_saver = Some(false);
     r
 }
-pub fn graphics_use() -> Option<tm_core::apps::GraphicsUse> {
-    let apps = ["GlobalAutocorrect-AI", "VoiceDictation", "Photo Studio"].map(String::from).into();
-    Some(tm_core::apps::GraphicsUse { chip: "NVIDIA".into(), apps })
+pub fn apps_use(_: std::time::Duration) -> AppsUse {
+    let h = |name: &str, cores, memory| Heavy { path: format!("C:\\Apps\\{name}.exe"), cores, graphics: 0.0, memory };
+    let heavy = vec![h("GlobalAutocorrect-AI", 0.04, 3919), h("ChatGPT", 0.31, 115), h("VoiceDictation", 0.02, 633), h("Photo Studio", 0.0, 150), h("WhatsApp.Root", 0.05, 0)];
+    AppsUse { chip: "NVIDIA".into(), on_chip: vec![], heavy }
+}
+pub fn close_apps(_: &[String], _: bool) -> Vec<Closed> {
+    vec![]
+}
+pub fn reopen(_: &Closed) -> bool {
+    true
+}
+pub fn still_running(paths: &[String]) -> Vec<String> {
+    paths.iter().filter(|p| p.contains("WhatsApp")).cloned().collect()
 }
 pub fn send_command(_: &Command) -> bool {
     false

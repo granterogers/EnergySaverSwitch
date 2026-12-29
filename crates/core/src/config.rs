@@ -243,6 +243,8 @@ pub struct Config {
     pub rule_cooldown_seconds: u32,
     pub record_csv: bool,
     pub power_banks: Vec<PowerBank>,
+    /// Programs the user chose to close before, ticked next time.
+    pub close_apps: Vec<String>,
     /// Apps offered under "boost until this app closes".
     pub boost_apps: Vec<String>,
 }
@@ -265,6 +267,7 @@ impl Default for Config {
             rule_cooldown_seconds: 60,
             record_csv: false,
             power_banks: vec![],
+            close_apps: vec![],
             boost_apps: vec![],
         }
     }
@@ -506,9 +509,13 @@ impl Paths {
     pub fn usage(&self) -> PathBuf {
         self.dir.join("usage.json")
     }
-    /// Which apps use the dedicated graphics chip, while saving is on.
-    pub fn graphics(&self) -> PathBuf {
-        self.dir.join("graphics.json")
+    /// Which apps cost the most, while saving is on.
+    pub fn apps(&self) -> PathBuf {
+        self.dir.join("apps.json")
+    }
+    /// Apps that were closed and not started again yet.
+    pub fn closed(&self) -> PathBuf {
+        self.dir.join("closed.json")
     }
     pub fn csv(&self) -> PathBuf {
         self.dir.join("samples.csv")

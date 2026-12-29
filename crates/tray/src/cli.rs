@@ -12,7 +12,7 @@ const HELP: &str = "Travel Mode
   travelmode --on            Switch Power Saving on
   travelmode --restore       Switch it off and put the original settings back
   travelmode --status        Show what this computer supports. Changes nothing.
-  travelmode --graphics      Name the apps using the second graphics chip
+  travelmode --apps        Watch for ten seconds which apps cost the most
   travelmode --update        Look for a new version now
   travelmode --quit          Restore and stop the tray icon
   travelmode --uninstall     Restore, stop the tray icon and remove the sign-in entry
@@ -134,22 +134,17 @@ fn uninstall() -> ExitCode {
 }
 
 /// Helper for the tray, which reads the file. Other people get the names too.
-fn graphics() -> ExitCode {
-    let found = tm_win::graphics_use();
-    let path = Paths::discover().graphics();
-    let saved = match &found {
-        Some(g) => g.save(&path).is_ok(),
-        None => {
-            let _ = std::fs::remove_file(path);
-            true
-        }
-    };
-    match found {
-        Some(g) if g.apps.is_empty() => println!("No app is using the {} chip.", g.chip),
-        Some(g) => println!("Using the {} chip: {}", g.chip, g.apps.join(", ")),
-        None => println!("This computer has no second graphics chip, or Windows does not say what uses it."),
+fn apps() -> ExitCode {
+    let found = tm_win::apps_use(std::time::Duration::from_secs(10));
+    let saved = found.save(&Paths::discover().apps());
+    match (found.chip.as_str(), found.on_chip.as_slice()) {
+        ("", _) => println!("This computer has no second graphics chip, or Windows does not say what uses it."),
+        (chip, []) => println!("No app is using the {chip} chip."),
+        (chip, on) => println!("Using the {chip} chip: {}", on.join(", ")),
     }
-    ExitCode::from(if saved { 0 } else { 2 })
+    let heavy: Vec<String> = found.heavy.iter().map(|h| format!("{} ({})", h.name(), h.why(&found.chip))).collect();
+    println!("Working hardest: {}", if heavy.is_empty() { "nothing much".into() } else { heavy.join(", ") });
+    ExitCode::from(if saved.is_ok() { 0 } else { 2 })
 }
 
 fn status() -> ExitCode {
@@ -208,7 +203,7 @@ pub fn run(args: &[String]) -> ExitCode {
             println!("{}", if sent { "Checking. The answer appears as a notification." } else { "Start Travel Mode first." });
             ExitCode::from(if sent { 0 } else { 2 })
         }
-        ["--graphics"] => graphics(),
+        ["--apps"] | ["--graphics"] => apps(),
         ["--quit"] => quit(),
         ["--uninstall"] => uninstall(),
         _ => {

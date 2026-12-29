@@ -115,3 +115,18 @@ pub fn text_button(ui: &mut Ui, label: &str) -> egui::Response {
     ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, medium(13.0), p.accent_text);
     r.on_hover_cursor(CursorIcon::PointingHand)
 }
+
+/// The one button that does something.
+pub fn main_button(ui: &mut Ui, rect: Rect, label: &str) -> Response {
+    let r = ui.interact(rect, egui::Id::unique("main button"), Sense::click());
+    let enabled = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+    let p = palette(ui);
+    let fade = if enabled { 1.0 } else { 0.35 };
+    gradient(ui.painter(), rect, 9.0, p.accent.gamma_multiply(fade), p.accent2.gamma_multiply(fade));
+    if enabled && (r.hovered() || r.has_focus()) {
+        ui.painter().rect_filled(rect, 9.0, Color32::from_white_alpha(28));
+    }
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, medium(14.0), Color32::WHITE);
+    r.on_hover_cursor(CursorIcon::PointingHand)
+}
