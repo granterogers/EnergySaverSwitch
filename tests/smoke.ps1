@@ -129,6 +129,10 @@ $python = (Get-Command python).Source
 $app = Start-Process $python '-c "import time; time.sleep(600)"' -PassThru -WindowStyle Hidden
 [void](Invoke-App --restore)
 [void](WaitFor { (State).active -eq "normal" -and @((State).journal).Count -eq 0 })
+# These machines open an offer to update WSL at odd moments. It takes the focus,
+# and our window closes then, as it should.
+function Quiet { Get-Process wsl -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
+Quiet
 # What Explorer sends for a click on the icon: 0x7B right, 0x400 left
 function Open-Panel($button) {
   [void][Tm.Win]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]$button)
@@ -142,6 +146,7 @@ $ui = Open-Panel 0x7B; Start-Sleep 2
 $right = [bool]$ui
 if ($ui) { [void]$ui.CloseMainWindow(); [void]$ui.WaitForExit(15000); $ui = $null }
 Check "a right-click opens the same window" $right
+Quiet
 $ui = Open-Panel 0x400
 Start-Sleep 3
 Check "a click on the tray icon opens the window" ($ui.MainWindowTitle -eq "Travel Mode panel")
@@ -226,8 +231,13 @@ $cpu = $tray.TotalProcessorTime.TotalMilliseconds; Start-Sleep 10; $tray.Refresh
 "Tray while saving: $([int]($tray.TotalProcessorTime.TotalMilliseconds - $cpu)) ms of processor time in 10 s, $([int]($tray.WorkingSet64 / 1MB)) MB"
 $app | Stop-Process
 [void](WaitFor { (State).active -eq "endurance" })
-$ui = Open-Panel 0x400; Start-Sleep 3
-Click $ui 262 46; Start-Sleep 1; Shot "quit"
+foreach ($try in 1..3) {
+  Quiet
+  $ui = Open-Panel 0x400; Start-Sleep 3
+  if (-not $ui.HasExited) { Click $ui 262 46; Start-Sleep 1; Shot "quit" }
+  if (-not $ui.HasExited) { break }
+  "The window closed because this took the focus: $(Front)"
+}
 Click $ui 341 421
 Check "Quit in the window restores and exits" ($tray.WaitForExit(15000) -and (Plan) -eq $before -and @((State).journal).Count -eq 0)
 Check "and closes the window" ($ui.WaitForExit(15000))
