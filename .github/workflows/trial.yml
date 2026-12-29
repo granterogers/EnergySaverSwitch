@@ -1,0 +1,34 @@
+name: Trial
+on: push
+permissions:
+  contents: read
+jobs:
+  line:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - shell: powershell
+        run: |
+          $ProgressPreference = "SilentlyContinue"
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\Downloads" | Out-Null
+          Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/granterogers/EnergySaverSwitch/12de32b/download/TravelMode-0.9.1-setup.exe" -OutFile old.exe
+          Start-Process .\old.exe /S -Wait
+          Start-Process "$env:LOCALAPPDATA\Programs\Travel Mode\travelmode.exe"; Start-Sleep 3
+          "RESULT before: $((Get-Process travelmode).FileVersion)"
+          $ProgressPreference = "SilentlyContinue"; $f = "$env:USERPROFILE\Downloads\TravelMode-0.10.0-setup.exe"; Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/granterogers/EnergySaverSwitch/f87b311/download/TravelMode-0.10.0-setup.exe" -OutFile $f; $c = (Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/granterogers/EnergySaverSwitch/f87b311/tests/check.ps1").Content; if ((Get-FileHash $f).Hash -eq "907FF7E398F5DF707E9518299119D345FE21878DBAD61A5572CEFBB889D2D3EF" -and $c) { Get-Process travelmode-settings -ErrorAction SilentlyContinue | Stop-Process; Start-Process $f "/S" -Wait; Start-Process "$env:LOCALAPPDATA\Programs\Travel Mode\travelmode.exe"; Start-Sleep 5; & ([scriptblock]::Create($c.Replace('$patience = 300', '$patience = 3'))) } else { "The download was incomplete. Nothing was changed." }
+          "RESULT after: $((Get-Process travelmode).FileVersion)"
+  real:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - shell: powershell
+        run: |
+          $ProgressPreference = "SilentlyContinue"
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\Downloads" | Out-Null
+          Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/granterogers/EnergySaverSwitch/12de32b/download/TravelMode-0.9.1-setup.exe" -OutFile old.exe
+          Start-Process .\old.exe /S -Wait
+          Start-Process "$env:LOCALAPPDATA\Programs\Travel Mode\travelmode.exe"; Start-Sleep 3
+          "RESULT before: $((Get-Process travelmode).FileVersion)"
+          $t = Get-Date
+          foreach ($i in 1..100) { Start-Sleep 2; if ((Get-Process travelmode -ErrorAction SilentlyContinue).FileVersion -eq "0.10.0") { break } }
+          "RESULT after $([int]((Get-Date) - $t).TotalSeconds) s, untouched: $((Get-Process travelmode).FileVersion)"
