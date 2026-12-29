@@ -8,7 +8,19 @@ $env:TRAVELMODE_DATA = Join-Path $env:RUNNER_TEMP "tm-data"
 $exe = "$bin\travelmode.exe"
 $state = "$env:TRAVELMODE_DATA\state.json"
 $failed = @()
-function Check($name, $ok) { if ($ok) { "PASS $name" } else { "FAIL $name"; $script:failed += $name } }
+function Check($name, $ok) { if ($ok) { "PASS $name" } else { "FAIL $name"; $script:failed += $name; if ($ui) { Explain } } }
+# What the programs are doing when a check on the window fails
+function Explain {
+  foreach ($p in $ui, $tray) {
+    $p.Refresh()
+    if ($p.HasExited) { "  exited with $($p.ExitCode) at $($p.ExitTime.ToString("HH:mm:ss.fff"))"; continue }
+    "  $($p.ProcessName) responding: $($p.Responding), CPU $([int]$p.TotalProcessorTime.TotalMilliseconds) ms, threads: $(($p.Threads | ForEach-Object { "$($_.ThreadState)/$($_.WaitReason)" } | Group-Object | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', ')"
+  }
+  "  now $((Get-Date).ToString("HH:mm:ss.fff")), window $(Edges), in front: $([Tm.Win]::GetForegroundWindow()) (ours $($ui.MainWindowHandle))"
+  "  state: $((Get-Content $state -Raw) -replace '\s+', ' ')".Substring(0, 300)
+  Get-WinEvent -FilterHashtable @{ LogName = "Application"; StartTime = (Get-Date).AddMinutes(-3); Level = 2 } -ErrorAction SilentlyContinue | Where-Object Message -match "travelmode" | ForEach-Object { "  event: $($_.Message -replace '\s+', ' ')" }
+  Shot "fail-$($failed.Count)"
+}
 function Invoke-App { $p = Start-Process $exe -ArgumentList $args -Wait -PassThru -RedirectStandardOutput "$out\cli.txt"; Get-Content "$out\cli.txt" | Out-Host; $p.ExitCode }
 function State { Get-Content $state -Raw | ConvertFrom-Json }
 function Plan { (powercfg /query SCHEME_CURRENT) -join "`n" }
@@ -60,6 +72,7 @@ Add-Type -Namespace Tm -Name Win -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, int[] r);
 [DllImport("user32.dll")] public static extern int GetWindowRgnBox(IntPtr h, int[] r);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
 [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, int[] p);
 [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
@@ -159,6 +172,7 @@ Click $ui 262 342; Start-Sleep 1
 Check "the gear rolls them away again" (((Edges) -join " ") -eq ($small -join " "))
 [void]$ui.CloseMainWindow()
 Check "the window's process exits when closed" ($ui.WaitForExit(15000))
+$ui = $null
 }
 Check "quit restores and exits" ((Invoke-App --quit) -eq 0 -and $tray.WaitForExit(5000) -and (Plan) -eq $before)
 if ($failed) { throw "Failed: $($failed -join ', ')" }

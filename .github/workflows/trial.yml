@@ -1,0 +1,22 @@
+name: Trial script
+on: push
+permissions:
+  contents: read
+jobs:
+  arm:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5]
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: rustup target add x86_64-pc-windows-msvc
+      - run: cargo build --release --locked --target x86_64-pc-windows-msvc -p tm-tray -p tm-settings
+      - shell: pwsh
+        run: |
+          foreach ($i in 1..4) { "== ROUND $i"; Remove-Item "$env:RUNNER_TEMP/tm-data" -Recurse -ErrorAction SilentlyContinue; try { ./tests/smoke.ps1 -Bin target/x86_64-pc-windows-msvc/release -IdleSeconds 2 } catch { "$_" }; Get-Process travelmode* -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
