@@ -231,7 +231,7 @@ impl App {
         self.looking = true;
         let hwnd = self.hwnd.0 as isize;
         std::thread::spawn(move || {
-            let ok = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--graphics").status()).is_ok_and(|s| s.success());
+            let ok = run_helper();
             unsafe {
                 let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_GRAPHICS, WPARAM(usize::from(tell && ok)), LPARAM(0));
             }
@@ -625,7 +625,36 @@ fn finished(done: Done) {
     });
 }
 
+/// The helper that looks at the graphics chip, while it runs. It only reads,
+/// so it can be ended at any time.
+static HELPER: Mutex<Option<std::process::Child>> = Mutex::new(None);
+
+fn run_helper() -> bool {
+    let started = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--graphics").spawn());
+    let Ok(child) = started else { return false };
+    *HELPER.lock().unwrap() = Some(child);
+    for _ in 0..200 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        match HELPER.lock().unwrap().as_mut().map(|c| c.try_wait()) {
+            Some(Ok(None)) => {}
+            Some(Ok(Some(status))) => return status.success(),
+            _ => return false,
+        }
+    }
+    end_helper(); // stuck in a driver
+    false
+}
+
+/// It is the same program file, which an update or uninstall must replace.
+fn end_helper() {
+    if let Some(mut c) = HELPER.lock().unwrap().take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
 fn quit() {
+    end_helper();
     with(|a| {
         a.save_usage();
         unsafe {

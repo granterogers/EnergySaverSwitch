@@ -54,6 +54,18 @@ Section
   ; An upgrade restores the original settings and stops the running copy.
   IfFileExists "$INSTDIR\travelmode.exe" 0 +2
     ExecWait '"$INSTDIR\travelmode.exe" --quit' $0
+  ; Windows holds the file for a moment after the program ends.
+  ${If} ${FileExists} "$INSTDIR\travelmode.exe"
+    ${For} $1 1 50
+      ClearErrors
+      FileOpen $2 "$INSTDIR\travelmode.exe" a
+      ${IfNot} ${Errors}
+        FileClose $2
+        ${ExitFor}
+      ${EndIf}
+      Sleep 200
+    ${Next}
+  ${EndIf}
   SetOutPath "$INSTDIR"
   File "${BIN}\travelmode.exe"
   File "${BIN}\travelmode-settings.exe"
@@ -82,7 +94,16 @@ Section "Uninstall"
   ${EndIf}
   RMDir /r "$LOCALAPPDATA\TravelMode\data\update"
   Delete "$LOCALAPPDATA\TravelMode\data\update.json*"
-  Delete "$INSTDIR\travelmode.exe"
+  Delete "$LOCALAPPDATA\TravelMode\data\graphics.json"
+  ; Windows holds the file for a moment after the program ends.
+  ${For} $1 1 50
+    ClearErrors
+    Delete "$INSTDIR\travelmode.exe"
+    ${IfNot} ${Errors}
+      ${ExitFor}
+    ${EndIf}
+    Sleep 200
+  ${Next}
   Delete "$INSTDIR\travelmode-settings.exe"
   Delete "$INSTDIR\recovery.md"
   Delete "$INSTDIR\THIRD-PARTY-NOTICES.txt"

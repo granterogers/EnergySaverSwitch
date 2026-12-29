@@ -56,6 +56,7 @@ Remove-Item Env:TRAVELMODE_UPDATE_BASE; $server | Stop-Process
 Start-Process "$dir\travelmode.exe" "--on" -Wait; Start-Sleep 3
 Start-Process "$dir\uninstall.exe" "/S _?=$dir" -Wait
 Check "uninstall restores the plan" ((Plan) -eq $before)
+if (Test-Path "$dir\travelmode.exe") { Get-Process | Where-Object Path -like "$dir*" | Format-List Id, Path, StartTime, HasExited }
 Check "uninstall removes the programs" (-not (Test-Path "$dir\travelmode.exe"))
 Check "uninstall removes sign-in entry" ($null -eq (Get-ItemProperty $run -ErrorAction SilentlyContinue).TravelMode)
 Check "uninstall removes Start menu entry" (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Travel Mode.lnk"))

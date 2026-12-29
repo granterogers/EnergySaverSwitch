@@ -197,7 +197,7 @@ function Press($x, $y) {
 Press 130 56
 [void](Invoke-App --on); [void](WaitFor { (State).active -eq "endurance" }); Start-Sleep 2
 Check "the app in front keeps its speed" ((Rests) -eq 0)
-Press 512 755 # the taskbar
+Press 80 600 # the desktop
 Check "it slows down once another comes forward" (WaitFor { (Rests) -eq 1 })
 Press 130 56
 Start-Sleep 1
