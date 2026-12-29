@@ -77,12 +77,12 @@ pub fn message(text: &str, warning: bool) {
     }
 }
 
-pub fn open_settings(page: &str) {
+pub fn open_settings() {
     let Ok(exe) = std::env::current_exe() else { return };
     let path = HSTRING::from(exe.with_file_name("travelmode-settings.exe").as_os_str());
-    let r = unsafe { ShellExecuteW(None, w!("open"), &path, &HSTRING::from(page), PCWSTR::null(), SW_SHOWNORMAL) };
+    let r = unsafe { ShellExecuteW(None, w!("open"), &path, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
     if r.0 as usize <= 32 {
-        message("The settings window could not be opened. Reinstalling Travel Mode should fix this.", true);
+        message("The window could not be opened. Reinstalling Travel Mode should fix this.", true);
     }
 }
 

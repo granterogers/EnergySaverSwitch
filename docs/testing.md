@@ -6,7 +6,7 @@ Get approval first if the computer is managed by an organisation.
 
 1. In PowerShell, in the program folder, run `.\travelmode.exe --status | Out-Host` and keep the output. It changes nothing.
 2. Record a baseline: `powercfg /query SCHEME_CURRENT > before.txt`. Note brightness and power mode.
-3. Start Travel Mode, switch Power Saving on, then check each item under **Diagnostics and recovery**.
+3. Start Travel Mode, switch Power Saving on, then run `--status` again and check each item.
 4. Choose Normal. `powercfg /query SCHEME_CURRENT > after.txt` must match `before.txt`, and brightness and power mode must be back.
 5. Repeat after ending `travelmode.exe` in Task Manager and starting it again.
 6. Repeat once docked, once with the lid closed and once across a restart.
@@ -16,7 +16,7 @@ Get approval first if the computer is managed by an organisation.
 
 The quick way is `tests/battery-test.ps1`. Pasted into PowerShell on an unplugged laptop, it alternates Normal and Power Saving for about an hour with the screen on and the same small task running, then prints the difference and its margin.
 
-To compare other tools too, turn on **Monitoring > Record measurements to a file**. Compare, one at a time:
+To compare other tools too, set `"record_csv": true` in `%LOCALAPPDATA%\TravelMode\data\config.json` and restart it. Compare, one at a time:
 
 1. Normal settings
 2. Windows Energy Saver alone

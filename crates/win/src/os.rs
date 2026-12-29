@@ -1,5 +1,4 @@
 use crate::{display, process, radio, scheme, wmi};
-pub use crate::gpu::gpu_report;
 pub use crate::telemetry::{effective_power_mode, read_battery};
 use std::cell::OnceCell;
 use tm_core::backend::{Backend, BackendError, Key};
@@ -113,9 +112,6 @@ pub fn refresh_rates() -> Vec<u32> {
 }
 pub fn active_scheme() -> Option<String> {
     scheme::active_name()
-}
-pub fn running_apps() -> Vec<String> {
-    process::user_apps()
 }
 /// Lower-case names of every running process.
 pub fn running_names() -> Vec<String> {

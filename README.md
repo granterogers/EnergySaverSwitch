@@ -2,18 +2,18 @@
 
 A Windows 11 tray utility with one job: save as much power as you choose, then put your own settings back.
 
-- **Left-click the tray icon** for a slider from Off to Maximum, with tick boxes for what each position does. Nothing happens until you press Confirm.
-- **The cog** opens the advanced settings. Maximum also turns Wi-Fi and Bluetooth off unless you change it.
+- **Left-click the tray icon** for one switch: Normal or Power saving.
+- **The gear** rolls up tick boxes for what the switch does: Wi-Fi off, Bluetooth off, a dimmer screen and so on.
 - **Films keep playing.** The screen stays on while a video player asks for it.
 - **Your settings come back.** Every original is saved before anything changes, and survives crashes and restarts. Changes you make yourself while travelling are kept.
-- **Works on a power bank.** Portable power mode keeps saving energy when Windows thinks it is on a wall charger.
-- **No administrator rights, no telemetry.** It contacts only GitHub, to look for new versions, and that can be switched off.
+- **Works on a power bank.** It saves energy when plugged in too.
+- **No administrator rights, no telemetry.** It contacts only GitHub, to look for new versions, and setting `"auto_update": false` in `config.json` stops that.
 
-Status: 0.7.0. Tried on one physical laptop, where version 0.1 changed and restored power mode, screen timeout and brightness cleanly. No energy saving has been measured yet. See [what has been verified](docs/decisions.md#what-has-been-verified) before relying on it.
+Status: 0.8.0. Tried on one physical laptop, where version 0.1 changed and restored power mode, screen timeout and brightness cleanly. No energy saving has been measured yet. See [what has been verified](docs/decisions.md#what-has-been-verified) before relying on it.
 
 ## Install
 
-Run `TravelMode-0.7.0-setup.exe`, or unzip the portable version anywhere. Both are produced by the Windows workflow. They are not code-signed, so Windows SmartScreen may warn, and a managed computer may block them until its administrators approve.
+Run `TravelMode-0.8.0-setup.exe`, or unzip the portable version anywhere. Both are produced by the Windows workflow. They are not code-signed, so Windows SmartScreen may warn, and a managed computer may block them until its administrators approve.
 
 ## Command line
 
@@ -42,7 +42,7 @@ cargo build --release
 powershell packaging/package.ps1 -Bin target/release
 ```
 
-`cargo test` changes no power settings. The live tests do, and run only where `TM_LIVE_TESTS=1` is set. Never set that on a computer you use. On Linux and macOS `cargo run -p tm-settings` shows the settings window with a simulated laptop.
+`cargo test` changes no power settings. The live tests do, and run only where `TM_LIVE_TESTS=1` is set. Never set that on a computer you use. On Linux and macOS `cargo run -p tm-settings` shows the window with a simulated laptop.
 
 ## Layout
 

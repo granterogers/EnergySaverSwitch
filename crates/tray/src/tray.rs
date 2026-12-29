@@ -11,7 +11,7 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use tm_core::battery::{duration_label, tooltip, Estimator, Reading, Runtime, Usage};
-use tm_core::command::{Command, AVERAGE_TAG, MESSAGE_TAG, PANEL_TITLE, SETTINGS_TITLE, WINDOW_CLASS};
+use tm_core::command::{Command, AVERAGE_TAG, MESSAGE_TAG, PANEL_TITLE, WINDOW_CLASS};
 use tm_core::update::{EVERY_SECONDS, RETRY_SECONDS};
 use tm_core::config::{Config, LeftClick, Paths, NORMAL_ID};
 use tm_core::engine::{now, Engine, Intent, Outcome, Report, State};
@@ -163,7 +163,7 @@ impl App {
     /// Nothing of the user's is changed and none of our windows is open.
     fn quiet(&self) -> bool {
         !self.busy && self.queue.is_empty() && self.state.active == NORMAL_ID && self.state.boost.is_none() && self.state.journal.is_empty()
-            && !tm_win::is_open(PANEL_TITLE) && !tm_win::is_open(SETTINGS_TITLE)
+            && !tm_win::is_open(PANEL_TITLE)
     }
 
     fn check_for_update(&mut self, manual: bool) {
@@ -190,7 +190,7 @@ impl App {
                 let version = r.release.version.clone();
                 self.ready = Some(r);
                 if c.manual && !self.quiet() {
-                    self.notify(&format!("Version {version} is ready"), "It installs when the slider is on Off and Travel Mode's windows are closed.", false);
+                    self.notify(&format!("Version {version} is ready"), "It installs once power saving is off and Travel Mode's window is closed.", false);
                 }
                 self.update_when_quiet();
             }
@@ -464,6 +464,13 @@ impl App {
     }
 }
 
+/// Names what Windows refused.
+fn failures(r: &Report) -> String {
+    let mut names: Vec<&str> = r.0.iter().filter(|l| matches!(l.outcome, Outcome::Failed(_) | Outcome::Unresolved(_))).map(|l| l.key.setting.def().name).collect();
+    names.dedup();
+    format!("Windows did not change: {}.", names.join(", "))
+}
+
 /// Runs outside any borrow because it may open dialogs.
 fn finished(done: Done) {
     let Done { job, result } = done;
@@ -512,7 +519,7 @@ fn finished(done: Done) {
                 let title = if a.state.boost.is_some() { "Performance boost on".into() } else { a.mode_name() };
                 let n = report.problems();
                 if n > 0 {
-                    a.notify(&title, &format!("{n} setting{} could not be changed. See Advanced settings, Diagnostics.", if n == 1 { "" } else { "s" }), true);
+                    a.notify(&title, &failures(&report), true);
                 } else if a.config.notify_on_switch {
                     let kept = report.0.iter().any(|l| matches!(l.outcome, Outcome::KeptYourChange(_)));
                     let text = match (&job, a.state.active.as_str()) {
@@ -521,14 +528,14 @@ fn finished(done: Done) {
                         (_, NORMAL_ID) => "Original settings restored.",
                         (Job::Activate(_, true), _) => "Switched automatically by one of your rules.",
                         _ if a.config.left_click == LeftClick::Toggle => "Click the icon again for your own settings.",
-                        _ => "Slide to Off to get your own settings back.",
+                        _ => "Switch it off to get your own settings back.",
                     };
                     a.notify(&title, text, false);
                 }
             });
         }
         Job::Edited(_) if report.problems() > 0 => {
-            with(|a| a.notify("Power Saving", "Some settings could not be changed. See Advanced settings, Diagnostics.", true));
+            with(|a| a.notify("Power Saving", &failures(&report), true));
         }
         _ => {}
     }
@@ -567,30 +574,22 @@ fn request_exit() {
     }
 }
 
-const ID_BOOST: usize = 100;
 const ID_BOOST_END: usize = 150;
 const ID_PORTABLE: usize = 160;
 const ID_PAUSE: usize = 161;
-const ID_SETTINGS: usize = 162;
+const ID_AUTOSTART: usize = 162;
 const ID_OPEN: usize = 163;
 const ID_EXIT: usize = 165;
 const ID_UPDATE: usize = 166;
 const ID_NORMAL: usize = 999;
 const ID_PROFILE: usize = 1000;
-const ID_BOOST_APP: usize = 5000;
-const BOOSTS: [(u32, PCWSTR); 5] = [
-    (5, w!("5 minutes")),
-    (15, w!("15 minutes")),
-    (30, w!("30 minutes")),
-    (60, w!("1 hour")),
-    (0, w!("Until I end it")),
-];
 
 unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
     with(App::sample);
     let Some((config, state, reading, runtime)) = with(|a| (a.config.clone(), a.state.clone(), a.reading.clone(), a.estimator.runtime(&a.reading, a.config.reserve_percent))) else {
         return Ok(());
     };
+    let autostart = tm_win::autostart_enabled();
     let menu = CreatePopupMenu()?;
     let add = |m: HMENU, flags: MENU_ITEM_FLAGS, id: usize, text: &str| AppendMenuW(m, flags, id, &HSTRING::from(text.replace('&', "&&")));
     let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
@@ -608,8 +607,7 @@ unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
     add(menu, MF_STRING, ID_NORMAL, "Normal")?;
     let mut selected = ID_NORMAL;
     for (i, p) in config.profiles.iter().enumerate() {
-        let level = config.level_name().to_lowercase();
-        add(menu, MF_STRING, ID_PROFILE + i, &format!("{}, {level}", config.display_name(&p.id)))?;
+        add(menu, MF_STRING, ID_PROFILE + i, &config.display_name(&p.id))?;
         if p.id == state.active {
             selected = ID_PROFILE + i;
         }
@@ -623,16 +621,6 @@ unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
     if boosting {
         extra = true;
         add(menu, MF_STRING, ID_BOOST_END, "End performance boost")?;
-    } else if state.active != NORMAL_ID && !config.boost_apps.is_empty() {
-        extra = true;
-        let sub = CreatePopupMenu()?;
-        for (i, (_, label)) in BOOSTS.iter().enumerate() {
-            AppendMenuW(sub, MF_STRING, ID_BOOST + i, *label)?;
-        }
-        for (i, a) in config.boost_apps.iter().enumerate() {
-            add(sub, MF_STRING, ID_BOOST_APP + i, &format!("Until {a} closes"))?;
-        }
-        AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Performance boost"))?;
     }
     if state.portable {
         extra = true;
@@ -646,7 +634,7 @@ unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
         AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
     }
     add(menu, MF_STRING, ID_OPEN, "Open")?;
-    add(menu, MF_STRING, ID_SETTINGS, "Advanced settings")?;
+    add(menu, check(autostart), ID_AUTOSTART, "Start with Windows")?;
     add(menu, MF_STRING, ID_UPDATE, "Check for updates")?;
     add(menu, MF_STRING, ID_EXIT, "Exit")?;
 
@@ -660,15 +648,18 @@ unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
 
     match id {
         ID_NORMAL => with(|a| a.choose(NORMAL_ID.into())),
-        ID_SETTINGS => Some(open_settings("profiles")),
-        ID_OPEN => Some(open_settings("panel")),
+        ID_AUTOSTART => {
+            if let Err(e) = tm_win::set_autostart(!autostart) {
+                message(&format!("Windows did not allow this.\n\n{e}"), true);
+            }
+            Some(())
+        }
+        ID_OPEN => Some(open_settings()),
         ID_EXIT => Some(request_exit()),
         ID_UPDATE => with(|a| a.command(Command::Update)),
         ID_PORTABLE => with(|a| a.submit(Job::Portable(!state.portable))),
         ID_PAUSE => with(|a| a.submit(Job::Pause(!state.automation_paused))),
         ID_BOOST_END => with(|a| a.submit(Job::EndBoost)),
-        _ if (ID_BOOST..ID_BOOST + BOOSTS.len()).contains(&id) => with(|a| a.command(Command::BoostMinutes(BOOSTS[id - ID_BOOST].0))),
-        _ if id >= ID_BOOST_APP => with(|a| a.submit(Job::Boost(None, config.boost_apps.get(id - ID_BOOST_APP).cloned()))),
         _ if id >= ID_PROFILE => with(|a| a.choose(config.profiles[id - ID_PROFILE].id.clone())),
         _ => None,
     };
@@ -697,7 +688,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     LeftClick::Toggle => {
                         with(App::toggle);
                     }
-                    LeftClick::Settings => open_settings("panel"),
+                    LeftClick::Settings => open_settings(),
                 },
                 _ => {}
             }
@@ -850,7 +841,7 @@ fn open_engine(paths: &Paths) -> std::io::Result<Engine> {
 
 pub fn run() -> ExitCode {
     let Some(_lock) = lock() else {
-        open_settings("panel"); // already running
+        open_settings(); // already running
         return ExitCode::SUCCESS;
     };
     run_efficiently();

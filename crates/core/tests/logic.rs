@@ -224,7 +224,7 @@ fn config_round_trip_repair_and_version_guard() {
     assert_eq!(Config::load(&path).unwrap(), c);
     std::fs::write(&path, r#"{"sample_seconds":1,"default_travel":"ghost"}"#).unwrap();
     let old = Config::load(&path).unwrap();
-    assert_eq!((old.version, old.profiles.len(), old.sample_seconds), (3, 1, 10));
+    assert_eq!((old.version, old.profiles.len(), old.sample_seconds), (4, 1, 10));
     std::fs::write(&path, r#"{"version":99}"#).unwrap();
     assert!(Config::load(&path).is_err());
 }
@@ -346,7 +346,7 @@ fn upgrading_from_the_first_slider_turns_radios_off_at_maximum() {
         let new = Config::load(&path).unwrap();
         let p = new.level_profile(MAX_LEVEL);
         assert_eq!((p[&WifiRadio], p[&BluetoothRadio], p[&Brightness]), (Choice::Set(0), Choice::Set(0), Choice::AtMost(40)));
-        assert_eq!((new.level, new.left_click), (level, LeftClick::Settings));
+        assert_eq!((new.level, new.left_click), (MAX_LEVEL, LeftClick::Settings));
     }
 }
 
@@ -368,7 +368,7 @@ fn upgrading_moves_untouched_settings_to_maximum() {
 fn a_file_without_profiles_matches_its_stop() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.json");
-    std::fs::write(&path, r#"{"version":3,"level":2}"#).unwrap();
+    std::fs::write(&path, r#"{"version":4,"level":2}"#).unwrap();
     let c = Config::load(&path).unwrap();
     assert_eq!((c.level, c.saving().settings.clone()), (2, level_settings(2)));
 }
@@ -414,4 +414,25 @@ fn tick_boxes_switch_their_settings_and_nothing_else() {
     c.choose(2, SettingId::Brightness, Some(Choice::AtMost(55)));
     c.set_tick(2, &TICKS[2], true);
     assert_eq!(c.level_profile(2)[&SettingId::Brightness], Choice::AtMost(55));
+}
+
+#[test]
+fn upgrading_to_the_switch_leaves_nothing_acting_unseen() {
+    use SettingId::*;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let mut c = Config::default();
+    c.choose(MAX_LEVEL, BluetoothRadio, None);
+    c.choose(MAX_LEVEL, LidAction, Some(Choice::Set(2)));
+    c.set_level(1);
+    c.boost_apps.push("game.exe".into());
+    c.rules.push(rule(Trigger::OnBattery, POWER_SAVING_ID));
+    let mut raw = serde_json::to_value(&c).unwrap();
+    raw["version"] = 3.into();
+    std::fs::write(&path, raw.to_string()).unwrap();
+    let new = Config::load(&path).unwrap();
+    let mut expected = level_settings(MAX_LEVEL);
+    expected.remove(&BluetoothRadio);
+    assert_eq!((new.level, &new.saving().settings), (MAX_LEVEL, &expected), "Maximum, with its ticks kept");
+    assert!(new.rules.iter().all(|r| !r.enabled) && new.boost_apps.is_empty() && new.edited_levels.is_empty());
 }

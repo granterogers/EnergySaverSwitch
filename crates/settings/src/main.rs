@@ -1,98 +1,60 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
-//! Settings window. It edits the configuration and asks the tray to act; it
-//! never changes power settings itself and exits fully when closed.
-mod pages;
-mod panel;
+//! The window behind the tray icon: a switch, and a gear that rolls up tick
+//! boxes for what the switch does. It edits the configuration and asks the
+//! tray to act. It never changes power settings itself, and exits when closed.
 mod theme;
 mod widgets;
 
-use eframe::egui::{self, vec2, Color32, Frame, Margin, RichText, ScrollArea, Sense, Ui, Role, WidgetInfo};
-use std::collections::{BTreeMap, HashMap};
+use eframe::egui::{self, pos2, vec2, Color32, Event, FontId, Frame, Key, Rect, Ui, ViewportCommand};
+use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
-use tm_core::battery::{Reading, Usage};
-use tm_core::catalog::CATALOG;
-use tm_core::command::Command;
-use tm_core::config::{probe, Capability, Config, Paths, Theme, MAX_LEVEL};
+use theme::{bold, palette};
+use tm_core::battery::{duration_label, Reading, Runtime};
+use tm_core::catalog::{seconds_label, CATALOG};
+use tm_core::command::{Command, PANEL_TITLE as TITLE};
+use tm_core::config::{probe, Capability, Choice, Config, Paths, Theme, Tick, NORMAL_ID, POWER_SAVING_ID, TICKS};
 use tm_core::engine::State;
 use tm_core::{store, SettingId};
-use tm_win::GpuReport;
-use widgets::Icon;
+use widgets::*;
 
-use tm_core::command::SETTINGS_TITLE as TITLE;
-
-pub const PAGES: &[(Icon, &str, &str)] = &[
-    (Icon::Profiles, "Profiles", "profiles"),
-    (Icon::Graphics, "Graphics", "graphics"),
-    (Icon::Apps, "Background apps", "apps"),
-    (Icon::Source, "Power source", "source"),
-    (Icon::Monitoring, "Battery use", "monitoring"),
-    (Icon::Automation, "Automation", "automation"),
-    (Icon::General, "General", "general"),
-    (Icon::Advanced, "Advanced", "advanced"),
-    (Icon::Diagnostics, "Diagnostics and recovery", "diagnostics"),
-];
+const WIDTH: f32 = 380.0;
+/// The part with the switch, always in view.
+const BAR: f32 = 92.0;
+const EDGE: f32 = 22.0;
+/// The part that rolls up.
+const LIST: f32 = 56.0 + 38.0 * TICKS.len() as f32 + 12.0;
 
 /// What the background thread learns about the computer.
 enum Fact {
     Live(Box<Live>),
     Capabilities(HashMap<SettingId, Capability>),
-    Rates(Vec<u32>),
-    Apps(Vec<String>),
-    Gpu(GpuReport),
     CommandFailed,
 }
 #[derive(Default)]
-pub struct Live {
-    pub reading: Reading,
-    pub average_mw: Option<u32>,
-    pub tray: bool,
-    pub state: State,
-    pub usage: Usage,
-    pub mode: Option<String>,
-    pub scheme: Option<String>,
+struct Live {
+    reading: Reading,
+    average_mw: Option<u32>,
+    on: bool,
 }
-
 enum Ask {
     Refresh,
     Send(Command),
-    Gpu,
-    Apps,
 }
 
-pub struct App {
-    pub paths: Paths,
-    pub config: Config,
-    /// Set when the file could not be read. Nothing is saved until resolved.
-    pub config_error: Option<String>,
-    pub page: Icon,
-    /// The pop-up panel rather than the full window.
-    pub is_panel: bool,
-    /// Stop chosen in the panel but not confirmed.
-    pub pick: Option<u8>,
-    /// Tick boxes changed in the panel but not confirmed, by stop and row.
-    pub ticks: BTreeMap<(u8, usize), bool>,
-    pub was_focused: bool,
-    /// The panel has had the keyboard focus since it opened.
-    pub had_focus: bool,
-    placed: bool,
-    /// Whether the title bar was last coloured for dark mode.
-    title_bar: Option<bool>,
-    /// Profile being edited, which need not be the one in use.
-    pub editing: u8,
-    /// Shows the less common settings.
-    pub more: bool,
-    pub live: Live,
-    pub loaded: bool,
-    pub capabilities: HashMap<SettingId, Capability>,
-    pub rates: Vec<u32>,
-    pub apps: Vec<String>,
-    pub gpu: Option<GpuReport>,
-    pub gpu_busy: bool,
-    pub notice: Option<(String, bool)>,
-    pub autostart: bool,
-    pub app_entry: String,
-    dirty: bool,
+struct App {
+    paths: Paths,
+    config: Config,
+    live: Live,
+    loaded: bool,
+    /// Where the user put the switch, until the tray has followed.
+    want: Option<(bool, Instant)>,
+    capabilities: HashMap<SettingId, Capability>,
+    open: bool,
+    problem: Option<String>,
+    /// Height last given to the window, in points.
+    height: f32,
+    had_focus: bool,
     last_ask: Instant,
     ask: Sender<Ask>,
     facts: Receiver<Fact>,
@@ -104,112 +66,67 @@ fn worker(paths: Paths, ctx: egui::Context, asks: Receiver<Ask>, tx: Sender<Fact
         ctx.request_repaint();
     };
     let live = || {
-        Fact::Live(Box::new(Live {
-            reading: tm_win::read_battery(),
-            average_mw: tm_win::average_mw(),
-            tray: tm_win::tray_running(),
-            state: store::load(&paths.state()).ok().flatten().unwrap_or_default(),
-            usage: store::load(&paths.usage()).ok().flatten().unwrap_or_default(),
-            mode: tm_win::effective_power_mode(),
-            scheme: tm_win::active_scheme(),
-        }))
+        let state: State = store::load(&paths.state()).ok().flatten().unwrap_or_default();
+        Fact::Live(Box::new(Live { reading: tm_win::read_battery(), average_mw: tm_win::average_mw(), on: state.active != NORMAL_ID }))
     };
     send(live());
     let b = tm_win::backend();
     send(Fact::Capabilities(CATALOG.iter().map(|d| (d.id, probe(&*b, d.id))).collect()));
-    send(Fact::Rates(tm_win::refresh_rates()));
     drop(b);
     for a in asks {
-        match a {
-            Ask::Refresh => send(live()),
-            Ask::Send(c) => {
-                if !tm_win::send_command(&c) && !tm_win::is_simulated() {
-                    send(Fact::CommandFailed);
-                }
-                // The tray applies changes on its own thread.
-                std::thread::sleep(Duration::from_millis(700));
-                send(live());
+        if let Ask::Send(c) = a {
+            if !tm_win::send_command(&c) && !tm_win::is_simulated() {
+                send(Fact::CommandFailed);
             }
-            Ask::Gpu => send(Fact::Gpu(tm_win::gpu_report())),
-            Ask::Apps => send(Fact::Apps(tm_win::running_apps())),
+            // The tray applies changes on its own thread.
+            std::thread::sleep(Duration::from_millis(300));
         }
+        send(live());
+    }
+}
+
+/// The amount behind a tick box, where there is one worth knowing.
+fn detail(c: &Config, tick: &Tick) -> String {
+    let id = tick.ids[0];
+    match (id, c.saving().settings.get(&id)) {
+        (SettingId::Brightness, Some(Choice::ReduceBy(v))) => format!("by {v}%"),
+        (SettingId::Brightness, Some(v)) => format!("to {}%", v.amount()),
+        (SettingId::DisplayTimeout, Some(v)) => format!("after {}", seconds_label(v.amount())),
+        _ => String::new(),
     }
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext, page: Icon, is_panel: bool, editing: Option<u8>) -> App {
+    fn new(cc: &eframe::CreationContext) -> App {
         theme::install(&cc.egui_ctx);
         let paths = Paths::discover();
-        let (config, config_error) = match Config::load(&paths.config()) {
+        let (config, problem) = match Config::load(&paths.config()) {
             Ok(c) => (c, None),
-            Err(e) => (Config::default(), Some(e.to_string())),
+            Err(_) => (Config::default(), Some("Your settings file could not be read.".into())),
         };
-        let editing = editing.unwrap_or(config.level).clamp(1, MAX_LEVEL);
-        let (ask, asks) = channel();
-        let (tx, facts) = channel();
-        let (p, ctx) = (paths.clone(), cc.egui_ctx.clone());
-        std::thread::spawn(move || worker(p, ctx, asks, tx));
-        let app = App {
-            paths,
-            config,
-            config_error,
-            page,
-            is_panel,
-            pick: None,
-            ticks: BTreeMap::new(),
-            was_focused: false,
-            had_focus: false,
-            placed: false,
-            title_bar: None,
-            editing,
-            more: false,
-            live: Live::default(),
-            loaded: false,
-            capabilities: HashMap::new(),
-            rates: vec![],
-            apps: vec![],
-            gpu: None,
-            gpu_busy: false,
-            notice: None,
-            autostart: tm_win::autostart_enabled(),
-            app_entry: String::new(),
-            dirty: false,
-            last_ask: Instant::now(),
-            ask,
-            facts,
-        };
-        app.apply_theme(&cc.egui_ctx);
-        app
-    }
-
-    pub fn apply_theme(&self, ctx: &egui::Context) {
-        ctx.set_theme(match self.config.theme {
+        cc.egui_ctx.set_theme(match config.theme {
             Theme::System => egui::ThemePreference::System,
             Theme::Light => egui::ThemePreference::Light,
             Theme::Dark => egui::ThemePreference::Dark,
         });
-    }
-    pub fn send(&self, c: Command) {
-        let _ = self.ask.send(Ask::Send(c));
-    }
-    pub fn check_gpu(&mut self) {
-        self.gpu_busy = true;
-        let _ = self.ask.send(Ask::Gpu);
-    }
-    pub fn list_apps(&self) {
-        let _ = self.ask.send(Ask::Apps);
-    }
-    pub fn touch(&mut self) {
-        self.dirty = true;
-    }
-    pub fn save_now(&mut self) {
-        self.dirty = false;
-        if self.config_error.is_some() {
-            return;
-        }
-        match self.config.save(&self.paths.config()) {
-            Ok(()) => self.send(Command::Reload),
-            Err(e) => self.notice = Some((format!("Your changes could not be saved. {e}"), true)),
+        let (ask, asks) = channel();
+        let (tx, facts) = channel();
+        let (p, ctx) = (paths.clone(), cc.egui_ctx.clone());
+        std::thread::spawn(move || worker(p, ctx, asks, tx));
+        App {
+            paths,
+            config,
+            live: Live::default(),
+            loaded: false,
+            want: None,
+            capabilities: HashMap::new(),
+            open: false,
+            problem,
+            height: 0.0,
+            had_focus: false,
+            last_ask: Instant::now(),
+            ask,
+            facts,
         }
     }
 
@@ -219,170 +136,184 @@ impl App {
                 Fact::Live(l) => {
                     self.live = *l;
                     self.loaded = true;
+                    if self.want.is_some_and(|w| w.0 == self.live.on && !tm_win::is_simulated()) {
+                        self.want = None;
+                    }
                 }
                 Fact::Capabilities(c) => self.capabilities = c,
-                Fact::Rates(r) => self.rates = r,
-                Fact::Apps(a) => self.apps = a,
-                Fact::Gpu(g) => {
-                    self.gpu = Some(g);
-                    self.gpu_busy = false;
-                }
                 Fact::CommandFailed => {
-                    self.notice = Some(("The tray icon is not responding, so nothing changed. Start Travel Mode and try again.".into(), true));
+                    self.want = None;
+                    self.problem = Some("Travel Mode is not responding.".into());
                 }
+            }
+        }
+        if self.want.is_some_and(|w| w.1.elapsed() > Duration::from_secs(20)) && !tm_win::is_simulated() {
+            self.want = None;
+            self.problem = Some("The switch did not take effect.".into());
+        }
+    }
+
+    fn send(&self, c: Command) {
+        let _ = self.ask.send(Ask::Send(c));
+    }
+
+    fn set(&mut self, on: bool) {
+        self.problem = None;
+        self.want = Some((on, Instant::now()));
+        self.send(Command::Activate(if on { POWER_SAVING_ID } else { NORMAL_ID }.into()));
+    }
+
+    /// Saved at once. The tray applies it right away if saving is on.
+    fn tick(&mut self, tick: &Tick, on: bool) {
+        let saved = Config::load(&self.paths.config()).and_then(|mut c| {
+            c.set_tick(c.level, tick, on);
+            c.save(&self.paths.config())?;
+            Ok(c)
+        });
+        match saved {
+            Ok(c) => {
+                self.config = c;
+                self.problem = None;
+                self.send(Command::Reload);
+            }
+            Err(_) => self.problem = Some("That could not be saved.".into()),
+        }
+    }
+
+    /// Grows upwards from the corner above the clock, so the switch stays put.
+    fn resize(&mut self, ctx: &egui::Context, height: f32) {
+        if height == self.height {
+            return;
+        }
+        let first = self.height == 0.0;
+        self.height = height;
+        let scale = ctx.pixels_per_point();
+        let px = |v: f32| (v * scale).round() as i32;
+        if !tm_win::place(TITLE, px(WIDTH), px(height), px(12.0)) {
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(WIDTH, height)));
+        }
+        if first {
+            tm_win::round_corners(TITLE);
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+    }
+
+    fn list(&mut self, ui: &mut Ui) {
+        let p = palette(ui);
+        let at = ui.max_rect().left_top();
+        ui.painter().text(at + vec2(10.0, 32.0), egui::Align2::LEFT_CENTER, "When power saving is on", bold(15.0), p.text);
+        ui.add_space(52.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for t in TICKS {
+            let missing = t.ids.iter().all(|id| matches!(self.capabilities.get(id), Some(Capability::Unavailable(_))));
+            let mut on = self.config.is_ticked(self.config.level, t);
+            let text = if missing { "not available".into() } else { detail(&self.config, t) };
+            if ui.add_enabled_ui(!missing, |ui| tick_row(ui, t.label, &text, &mut on)).inner {
+                self.tick(t, on);
             }
         }
     }
 
-    fn sidebar(&mut self, ui: &mut Ui) {
-        let p = theme::palette(ui);
-        ui.add_space(20.0);
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            let (rect, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
-            widgets::gradient(ui.painter(), rect, 9.0, p.accent, p.accent2);
-            widgets::icon(ui, rect.shrink(7.0), Icon::Battery, Color32::WHITE);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new("Travel Mode").font(theme::bold(15.0)).color(p.text));
-                let battery = self.live.reading.percent.map(|v| format!("{v}% battery, ")).unwrap_or_default();
-                ui.label(RichText::new(format!("{battery}{}", self.active_name().to_lowercase())).small().color(p.muted));
-            });
-        });
-        ui.add_space(16.0);
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ScrollArea::vertical().show(ui, |ui| {
-            for (ic, label, _) in PAGES {
-                let selected = self.page == *ic;
-                let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
-                r.widget_info(|| WidgetInfo::selected(Role::Tab, true, selected, *label));
-                if r.clicked() {
-                    self.notice = None;
-                    self.page = *ic;
-                }
-                let fill = if selected { if ui.visuals().dark_mode { p.tint } else { p.card } } else if r.hovered() || r.has_focus() { p.hover.gamma_multiply(0.5) } else { Color32::TRANSPARENT };
-                ui.painter().rect_filled(rect, 7.0, fill);
-                if selected {
-                    let mark = egui::Rect::from_center_size(rect.left_center() + vec2(2.0, 0.0), vec2(3.0, 18.0));
-                    ui.painter().rect_filled(mark, 1.5, p.accent_text);
-                }
-                if r.has_focus() {
-                    ui.painter().rect_stroke(rect.shrink(1.0), 7.0, egui::Stroke::new(2.0, p.accent_text), egui::StrokeKind::Middle);
-                }
-                let color = if selected { p.accent_text } else { p.text };
-                let box_ = egui::Rect::from_center_size(rect.left_center() + vec2(22.0, 0.0), vec2(18.0, 18.0));
-                widgets::icon(ui, box_, *ic, color);
-                let font = if selected { theme::bold(13.5) } else { egui::FontId::proportional(13.5) };
-                ui.painter().text(rect.left_center() + vec2(42.0, 0.0), egui::Align2::LEFT_CENTER, label, font, p.text);
-                r.on_hover_cursor(egui::CursorIcon::PointingHand);
-            }
-        });
+    fn bar(&mut self, ui: &mut Ui, bar: Rect, rolled: f32) {
+        let p = palette(ui);
+        let on = self.want.map_or(self.live.on, |w| w.0);
+        let t = ui.ctx().animate_bool_with_time_and_easing(egui::Id::unique("on"), on, 0.22, egui::emath::easing::cubic_in_out);
+        ui.painter().rect_filled(bar, 0.0, p.card);
+        if t > 0.0 {
+            gradient(ui.painter(), bar, 0.0, p.accent.gamma_multiply(t), p.accent2.gamma_multiply(t));
+            glow(&ui.painter().with_clip_rect(bar), bar.right_top() - vec2(80.0, 0.0), 110.0, Color32::from_white_alpha((30.0 * t) as u8));
+        }
+        let (text, small) = (p.text.lerp_to_gamma(Color32::WHITE, t), p.muted.lerp_to_gamma(Color32::from_rgb(0xE4, 0xF0, 0xFF), t));
+        let middle = bar.center().y;
+        let line = |y: f32, s: &str, f: FontId, c: Color32| {
+            ui.painter().text(pos2(bar.left() + EDGE, middle + y), egui::Align2::LEFT_CENTER, s, f, c);
+        };
+        line(-10.0, if on { "Power saving" } else { "Normal" }, bold(20.0), text);
+        let r = &self.live.reading;
+        let battery = match (r.percent, r.runtime_from(self.live.average_mw, self.config.reserve_percent)) {
+            (Some(v), Runtime::Estimate { minutes, .. }) => format!("{v}% battery, {} left", duration_label(minutes)),
+            (Some(v), _) if r.on_external_power == Some(true) => format!("{v}% battery, plugged in"),
+            (Some(v), _) => format!("{v}% battery"),
+            _ => String::new(),
+        };
+        match &self.problem {
+            Some(s) => line(13.0, s, theme::medium(12.5), p.alert.lerp_to_gamma(Color32::WHITE, t)),
+            None => line(13.0, &battery, FontId::proportional(13.0), small),
+        }
+        let toggle = Rect::from_center_size(pos2(bar.right() - EDGE - 32.0, middle), vec2(64.0, 34.0));
+        let ready = self.loaded;
+        if ui.add_enabled_ui(ready, |ui| switch(ui, toggle, on, t)).inner.clicked() {
+            self.set(!on);
+        }
+        let cog = Rect::from_center_size(pos2(toggle.left() - 32.0, middle), vec2(36.0, 36.0));
+        if gear(ui, cog, self.open, rolled, small).clicked() {
+            self.open = !self.open;
+        }
     }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.receive();
-        let p = theme::palette(ui);
-        if self.is_panel {
-            if !self.placed {
-                self.placed = true;
-                App::place_panel(ui.ctx());
+        let p = palette(ui);
+        let ctx = ui.ctx().clone();
+        let time = if tm_win::animations_enabled() { 0.28 } else { 0.0 };
+        let rolled = ctx.animate_bool_with_time_and_easing(egui::Id::unique("open"), self.open, time, egui::emath::easing::cubic_in_out);
+        self.resize(&ctx, (BAR + LIST * rolled).round());
+
+        egui::CentralPanel::default().frame(Frame::new().fill(p.page)).show(ui, |ui| {
+            // Everything hangs from the bottom edge, which never moves.
+            let all = ui.max_rect();
+            let bar = Rect::from_min_max(pos2(all.left(), all.bottom() - BAR), all.max);
+            if rolled > 0.0 {
+                let list = Rect::from_min_size(pos2(all.left(), bar.top() - LIST), vec2(all.width(), LIST)).shrink2(vec2(EDGE - 10.0, 0.0));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+                    ui.set_clip_rect(Rect::from_min_max(all.min, bar.right_top()));
+                    self.list(ui);
+                });
             }
-            egui::CentralPanel::default().frame(Frame::new().fill(p.page).inner_margin(Margin::same(24))).show(ui, |ui| self.panel(ui));
-            return;
+            self.bar(ui, bar, rolled);
+        });
+
+        // Closes like other pop-ups once something else is clicked. Only a real
+        // change of focus counts: a window that is still opening has none yet.
+        let (gained, lost, escape) = ui.input(|i| {
+            let has = |v| i.events.iter().any(|e| matches!(e, Event::WindowFocused(f) if *f == v));
+            (has(true), has(false), i.key_pressed(Key::Escape))
+        });
+        self.had_focus |= gained;
+        if escape || (self.had_focus && lost && !gained) {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
         }
-        let dark = ui.visuals().dark_mode;
-        if self.title_bar != Some(dark) {
-            self.title_bar = Some(dark);
-            tm_win::color_title_bar(TITLE, [p.side.r(), p.side.g(), p.side.b()], dark);
-        }
-        // The panel saves the chosen stop to the same file.
-        let focused = ui.input(|i| i.focused);
-        if focused && !self.was_focused && !self.dirty && self.config_error.is_none() {
-            if let Ok(c) = Config::load(&self.paths.config()) {
-                self.config = c;
-            }
+        let every = Duration::from_millis(if self.want.is_some() { 500 } else { 3000 });
+        if self.last_ask.elapsed() >= every {
+            self.last_ask = Instant::now();
             let _ = self.ask.send(Ask::Refresh);
         }
-        self.was_focused = focused;
-        egui::Panel::left("nav")
-            .resizable(false)
-            .show_separator_line(false)
-            .exact_size(246.0)
-            .frame(Frame::new().fill(p.side).inner_margin(Margin::symmetric(10, 0)))
-            .show(ui, |ui| self.sidebar(ui));
-        egui::CentralPanel::default().frame(Frame::new().fill(p.page)).show(ui, |ui| {
-            ScrollArea::vertical().id_salt(PAGES.iter().position(|x| x.0 == self.page)).auto_shrink(false).show(ui, |ui| {
-                Frame::new().inner_margin(Margin { left: 32, right: 32, top: 26, bottom: 32 }).show(ui, |ui| {
-                    ui.set_max_width(ui.available_width().min(820.0));
-                    let label = PAGES.iter().find(|x| x.0 == self.page).map_or("", |x| x.1);
-                    ui.label(RichText::new(label).heading().color(p.text));
-                    ui.add_space(8.0);
-                    self.banners(ui);
-                    self.show_page(ui);
-                });
-            });
-        });
-        // Save once the pointer is released, not at every slider step.
-        if self.dirty && !ui.input(|i| i.pointer.any_down()) && !ui.egui_wants_keyboard_input() {
-            self.save_now();
-        }
-        // Live figures refresh only while someone is looking at them.
-        let wants_live = matches!(self.page, Icon::Monitoring | Icon::Source | Icon::Diagnostics);
-        if wants_live && ui.input(|i| i.focused) {
-            if self.last_ask.elapsed() >= Duration::from_secs(5) {
-                self.last_ask = Instant::now();
-                let _ = self.ask.send(Ask::Refresh);
-            }
-            ui.request_repaint_after(Duration::from_secs(5));
-        }
-    }
-
-    #[cfg(windows)]
-    fn on_exit(&mut self) {
-        self.leave();
-    }
-    #[cfg(not(windows))]
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
-        self.leave();
-    }
-}
-impl App {
-    fn leave(&mut self) {
-        if self.dirty && self.config_error.is_none() && self.config.save(&self.paths.config()).is_ok() {
-            tm_win::send_command(&Command::Reload);
-        }
+        ctx.request_repaint_after(every);
     }
 }
 
 fn main() -> eframe::Result {
-    let mut args = std::env::args().skip(1);
-    let arg = args.next().unwrap_or_default();
-    let editing = args.next().and_then(|l| l.parse().ok());
-    let is_panel = arg == "panel";
-    let title = if is_panel { panel::TITLE } else { TITLE };
-    if tm_win::bring_forward(title) {
+    if tm_win::bring_forward(TITLE) {
         return Ok(());
     }
-    let page = PAGES.iter().find(|p| p.2 == arg).map_or(Icon::Profiles, |p| p.0);
     let icon = egui::IconData { rgba: tm_core::icon::render(64, tm_core::icon::Mark::Saving, tm_core::icon::DARK), width: 64, height: 64 };
-    let mut window = egui::ViewportBuilder::default().with_icon(icon);
-    window = if is_panel {
-        window.with_inner_size(panel::SIZE).with_resizable(false).with_decorations(false).with_taskbar(false).with_always_on_top()
-    } else {
-        window.with_inner_size([1040.0, 760.0]).with_min_inner_size([820.0, 520.0])
-    };
     let options = eframe::NativeOptions {
-        viewport: window,
-        centered: !is_panel,
+        viewport: egui::ViewportBuilder::default()
+            .with_icon(icon)
+            .with_inner_size([WIDTH, BAR])
+            .with_resizable(false)
+            .with_decorations(false)
+            .with_taskbar(false)
+            .with_always_on_top(),
         #[cfg(windows)]
         renderer: eframe::Renderer::Wgpu,
         #[cfg(windows)]
         wgpu_options: integrated_graphics(),
         ..Default::default()
     };
-    eframe::run_native(title, options, Box::new(move |cc| Ok(Box::new(App::new(cc, page, is_panel, editing)))))
+    eframe::run_native(TITLE, options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
 }
 
 #[cfg(windows)]

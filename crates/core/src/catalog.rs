@@ -234,24 +234,6 @@ fn plural(n: u32, unit: &str) -> String {
     format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }
 
-/// Things Windows offers no supported setter for. We open the right page.
-pub struct Guided {
-    pub category: Category,
-    pub name: &'static str,
-    pub help: &'static str,
-    pub uri: &'static str,
-}
-pub static GUIDED: &[Guided] = &[
-    Guided { category: Category::Power, name: "Energy Saver while plugged in", uri: "ms-settings:powersleep",
-        help: "Windows has no supported way for apps to switch Energy Saver on directly. Use Windows Settings to keep it on with a power bank." },
-    Guided { category: Category::Graphics, name: "Choose graphics per app", uri: "ms-settings:display-advancedgraphics",
-        help: "Set apps to Power saving to keep them on integrated graphics. Restart an app for its change to take effect." },
-    Guided { category: Category::Display, name: "HDR, dynamic refresh rate and content brightness", uri: "ms-settings:display",
-        help: "Shown by Windows only if your display supports them." },
-    Guided { category: Category::Background, name: "Startup apps", uri: "ms-settings:startupapps",
-        help: "Stopping an app from starting saves more than slowing it down." },
-];
-
 /// Processes we never touch, whatever the user types.
 pub static PROTECTED_PROCESSES: &[&str] = &[
     "system", "registry", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe",

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub const CONFIG_VERSION: u32 = 3;
+pub const CONFIG_VERSION: u32 = 4;
 pub const NORMAL_ID: &str = "normal";
 /// Stored in state files since 0.1, so it keeps its first name.
 pub const POWER_SAVING_ID: &str = "endurance";
@@ -283,8 +283,8 @@ impl Config {
             // The slider arrived with version 2. Untouched settings move to the
             // strongest profile; edited ones stay.
             c.level = 3;
-            if !c.is_edited(3) {
-                c.set_level(MAX_LEVEL);
+            if c.is_edited(3) {
+                c.edited_levels.insert(MAX_LEVEL, c.saving().settings.clone());
             }
         } else if version == 2 && (c.level == MAX_LEVEL || c.edited_levels.contains_key(&MAX_LEVEL)) {
             // Maximum now switches these off unless told otherwise.
@@ -292,7 +292,16 @@ impl Config {
                 c.choose(MAX_LEVEL, id, Some(Choice::Set(0)));
             }
         }
-        if version < 3 {
+        if version < 4 {
+            // The slider gave way to one switch, which does what Maximum did.
+            // Whatever the window can no longer show must not act unseen.
+            c.set_level(MAX_LEVEL);
+            c.edited_levels.clear();
+            let shown = |id: &SettingId| TICKS.iter().any(|t| t.ids.contains(id));
+            c.saving_mut().settings.retain(|id, _| shown(id));
+            c.saving_mut().efficient_apps.clear();
+            c.rules.iter_mut().for_each(|r| r.enabled = false);
+            c.boost_apps.clear();
             c.left_click = LeftClick::Settings;
         }
         Ok(c)

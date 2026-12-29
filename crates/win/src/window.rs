@@ -1,7 +1,7 @@
 //! Small helpers for our own windows.
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 fn find(title: &str) -> Option<HWND> {
@@ -27,11 +27,24 @@ pub fn bring_forward(title: &str) -> bool {
     true
 }
 
-/// Main screen without the taskbar, in pixels: left, top, right, bottom.
-pub fn work_area() -> Option<[i32; 4]> {
+/// Puts a window of ours in the corner above the clock, in pixels. Position and
+/// size change in one step, so the bottom edge holds still while it grows.
+pub fn place(title: &str, width: i32, height: i32, margin: i32) -> bool {
+    let Some(h) = find(title) else { return false };
     let mut r = RECT::default();
-    unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut r as *mut _ as *mut _), Default::default()).ok()? };
-    Some([r.left, r.top, r.right, r.bottom])
+    unsafe {
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut r as *mut _ as *mut _), Default::default()).is_ok()
+            && SetWindowPos(h, None, r.right - width - margin, r.bottom - height - margin, width, height, SWP_NOZORDER | SWP_NOACTIVATE).is_ok()
+    }
+}
+
+/// Whether the user lets Windows animate things.
+pub fn animations_enabled() -> bool {
+    let mut on = windows::core::BOOL(1);
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as *mut _), Default::default());
+    }
+    on.as_bool()
 }
 
 /// Matches the corners of other Windows 11 pop-ups.
@@ -41,15 +54,5 @@ pub fn round_corners(title: &str) {
         unsafe {
             let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &v as *const _ as *const _, size_of_val(&v) as u32);
         }
-    }
-}
-
-/// Blends the title bar with the window below it.
-pub fn color_title_bar(title: &str, [r, g, b]: [u8; 3], dark: bool) {
-    let Some(h) = find(title) else { return };
-    let (color, dark) = (u32::from_le_bytes([r, g, b, 0]), i32::from(dark));
-    unsafe {
-        let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
-        let _ = DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR, &color as *const _ as *const _, 4);
     }
 }

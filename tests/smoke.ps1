@@ -52,12 +52,13 @@ Check "apply without a tray" ((Invoke-App --on) -eq 0)
 Check "uninstall restores" ((Invoke-App --uninstall) -eq 0)
 Check "plan identical after uninstall" ((Plan) -eq $before)
 
-# What people see: the tray menu and the settings window
+# What people see: the tray menu and the window
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace Tm -Name Win -MemberDefinition @"
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, int[] r);
 [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
 [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, int[] p);
 [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
@@ -94,41 +95,59 @@ if ($env:GITHUB_ACTIONS) {
   if ($cover) { [Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 1 } # the Start menu opens next
 }
 # A real pointer and button press, at a place inside the window
-function Click($ui, $x, $y) {
+function Click($ui, $x, $y, $rest = 300) {
   $scale = [Tm.Win]::GetDpiForWindow($ui.MainWindowHandle) / 96
   [int[]]$p = ($x * $scale), ($y * $scale)
   [void][Tm.Win]::ClientToScreen($ui.MainWindowHandle, $p)
   [void][Tm.Win]::SetCursorPos($p[0], $p[1]); Start-Sleep -Milliseconds 300
   [Tm.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 100
-  [Tm.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 300
+  [Tm.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds $rest
 }
 $config = Join-Path (Split-Path $state) "config.json"
-function Level { if (Test-Path $config) { (Get-Content $config -Raw | ConvertFrom-Json).level } }
-function Epp { ((State).journal | Where-Object { $_.setting -eq "processor_epp" -and $_.scope -eq "battery" }).applied }
+function Ticked($name) { $null -ne (Get-Content $config -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json).profiles[0].settings.$name }
+function Applied($name) { ((State).journal | Where-Object { $_.setting -eq $name -and $_.scope -eq "battery" }).applied }
+function Edges { [int[]]$r = 0, 0, 0, 0; [void][Tm.Win]::GetWindowRect($ui.MainWindowHandle, $r); $r }
 
-$ui = Start-Process "$bin\travelmode-settings.exe" profiles -PassThru
-Start-Sleep 6; $ui.Refresh()
-Check "settings window stays open" (-not $ui.HasExited)
-"Settings window: {0} MB while open" -f [int]($ui.WorkingSet64 / 1MB)
-Shot "settings"
-[void]$ui.CloseMainWindow()
-Check "settings window exits when closed" ($ui.WaitForExit(15000))
-
-# The panel behind a click on the tray icon: middle stop, then Confirm
-[void][Tm.Win]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x400); Start-Sleep 6
+[void](Invoke-App --restore)
+[void](WaitFor { (State).active -eq "normal" -and @((State).journal).Count -eq 0 })
+[void][Tm.Win]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x400); Start-Sleep 6 # a left-click on the icon
 $ui = Get-Process travelmode-settings -ErrorAction SilentlyContinue | Select-Object -First 1
-Check "a click on the tray icon opens the panel" ($ui.MainWindowTitle -eq "Travel Mode panel")
+Check "a click on the tray icon opens the window" ($ui.MainWindowTitle -eq "Travel Mode panel")
 if ($ui) {
-"Windows on screen: $((Get-Process | Where-Object MainWindowTitle | ForEach-Object { "$($_.ProcessName) '$($_.MainWindowTitle)'" }) -join '; ')"
-Click $ui 218 112; Start-Sleep 1; Click $ui 100 317; Start-Sleep 1; Shot "panel" # Medium, screen-off row
-Check "choosing alone changes nothing" ((Level) -ne 2 -and (Epp) -eq 100)
-Click $ui 210 439
-Check "confirm saves the profile" (WaitFor { (Level) -eq 2 })
-Check "confirm switches to it" (WaitFor { (Epp) -eq 70 })
-$saved = (Get-Content $config -Raw | ConvertFrom-Json).profiles[0].settings
-Check "an unticked box is left out" ($null -eq $saved.display_timeout -and $null -ne $saved.processor_epp)
-Check "and is not applied" (WaitFor { -not ((State).journal | Where-Object setting -eq "display_timeout") })
-Check "panel closes after confirm" ($ui.WaitForExit(15000))
+"Window: {0} MB while open" -f [int]($ui.WorkingSet64 / 1MB)
+"On screen: $((Get-Process | Where-Object MainWindowTitle | ForEach-Object { "$($_.ProcessName) '$($_.MainWindowTitle)'" }) -join '; ')"
+Shot "closed"
+$small = Edges
+# The gear rolls the tick boxes up. Film it.
+Click $ui 262 46 0
+$film = foreach ($i in 1..16) {
+  $e = Edges
+  $f = New-Object Drawing.Bitmap 400, 420
+  [Drawing.Graphics]::FromImage($f).CopyFromScreen(($small[2] - 390), ($small[3] - 400), 0, 0, $f.Size)
+  [pscustomobject]@{ Top = $e[1]; Bottom = $e[3]; Image = $f }
+}
+$n = 0; foreach ($f in $film) { $f.Image.Save("$out\film-{0:d2}.png" -f $n++) }
+Start-Sleep 1; $big = Edges
+"Heights while rolling up: $(($film | ForEach-Object { $_.Bottom - $_.Top }) -join ' ')"
+Check "the gear rolls the settings up" (($big[3] - $big[1]) -gt 3 * ($small[3] - $small[1]))
+Check "the switch stays where it is" (-not ($film | Where-Object Bottom -ne $small[3]) -and $big[3] -eq $small[3])
+Shot "open"
+Click $ui 100 185
+Check "a tick box is saved at once" (WaitFor { (Test-Path $config) -and -not (Ticked "display_timeout") -and (Ticked "processor_epp") })
+Check "and changes nothing while off" ((State).active -eq "normal" -and (Plan) -eq $before)
+Click $ui 326 342
+Check "the switch turns power saving on" (WaitFor { (State).active -eq "endurance" -and (Applied "processor_epp") -eq 100 })
+Check "an unticked setting is left alone" ($null -eq (Applied "display_timeout"))
+Start-Sleep 1; Shot "on"
+Click $ui 100 185
+Check "a tick applies right away while on" (WaitFor { (Applied "display_timeout") -eq 60 })
+Click $ui 326 342
+Check "the switch turns it off" (WaitFor { (State).active -eq "normal" -and @((State).journal).Count -eq 0 })
+Check "and everything is back" ((Plan) -eq $before)
+Click $ui 262 342; Start-Sleep 1
+Check "the gear rolls them away again" (((Edges) -join " ") -eq ($small -join " "))
+[void]$ui.CloseMainWindow()
+Check "the window's process exits when closed" ($ui.WaitForExit(15000))
 }
 Check "quit restores and exits" ((Invoke-App --quit) -eq 0 -and $tray.WaitForExit(5000) -and (Plan) -eq $before)
 if ($failed) { throw "Failed: $($failed -join ', ')" }

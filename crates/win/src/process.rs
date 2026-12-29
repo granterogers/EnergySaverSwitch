@@ -60,18 +60,6 @@ pub fn find(exe: &str) -> Vec<String> {
         .collect()
 }
 
-/// Suggestions for the settings window: apps in this session we could manage.
-pub fn user_apps() -> Vec<String> {
-    let mut v: Vec<String> = list()
-        .into_iter()
-        .filter(|(pid, n)| *pid > 4 && !is_protected_process(n) && open(*pid, PROCESS_SET_INFORMATION).is_ok())
-        .map(|p| p.1)
-        .collect();
-    v.sort_by_key(|n| n.to_ascii_lowercase());
-    v.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-    v
-}
-
 /// The identifier includes the start time because Windows reuses process IDs.
 fn resolve(target: &str, rights: PROCESS_ACCESS_RIGHTS) -> R<Handle> {
     let mut parts = target.splitn(3, ':');

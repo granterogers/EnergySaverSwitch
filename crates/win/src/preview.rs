@@ -1,4 +1,3 @@
-use crate::{Adapter, GpuReport};
 use tm_core::battery::{RawBattery, Reading};
 use tm_core::{command::Command, mock::Mock, Backend};
 
@@ -17,15 +16,6 @@ pub fn send_command(_: &Command) -> bool {
 pub fn refresh_rates() -> Vec<u32> {
     vec![48, 60]
 }
-pub fn gpu_report() -> GpuReport {
-    GpuReport {
-        adapters: vec![
-            Adapter { name: "Integrated graphics".into(), dedicated_mb: 128, busy_percent: 4.0, apps: vec![] },
-            Adapter { name: "Dedicated graphics".into(), dedicated_mb: 8192, busy_percent: 0.0, apps: vec![("example-ai.exe".into(), 4460)] },
-        ],
-        note: None,
-    }
-}
 pub fn effective_power_mode() -> Option<String> {
     Some("Balanced".into())
 }
@@ -38,9 +28,6 @@ pub fn autostart_enabled() -> bool {
 }
 pub fn set_autostart(_: bool) -> std::io::Result<()> {
     Ok(())
-}
-pub fn running_apps() -> Vec<String> {
-    vec!["example-sync.exe".into(), "example-launcher.exe".into()]
 }
 pub fn is_simulated() -> bool {
     true
@@ -55,8 +42,10 @@ pub fn start_tray() {}
 pub fn bring_forward(_: &str) -> bool {
     false
 }
-pub fn work_area() -> Option<[i32; 4]> {
-    None
+pub fn place(_: &str, _: i32, _: i32, _: i32) -> bool {
+    false
+}
+pub fn animations_enabled() -> bool {
+    true
 }
 pub fn round_corners(_: &str) {}
-pub fn color_title_bar(_: &str, _: [u8; 3], _: bool) {}

@@ -10,14 +10,14 @@ Two small Rust programs.
 | Tauri 2 | WebView2 adds several processes while settings are open, for no functional gain. |
 | C# with WPF or WinUI 3 | Good controls, but a .NET runtime would stay loaded in the tray all day. |
 
-The settings window draws with DirectX 12 and asks for the integrated GPU, so opening it should not wake a dedicated one.
+The window draws with DirectX 12 and asks for the integrated GPU, so opening it should not wake a dedicated one.
 
 ## How settings are changed
 
 - **Power plan values are edited in the active plan.** On Modern Standby computers Windows ties the power mode to Balanced or plans derived from it, and a second plan would leave the user's own one behind. Every original value is journaled.
 - **Power mode** uses `PowerSetUserConfiguredACPowerMode` and its DC twin, looked up at run time.
-- **Energy Saver** has no documented on/off call. Travel Mode sets the documented automatic battery threshold instead and links to Windows Settings for the rest. A threshold of 100% did not switch it on within 12 seconds on the one laptop tried. The settings that force it on need administrator rights, so Travel Mode does not use them.
-- **One mode.** Version 0.1 offered several profiles. People want to say how much to save, so there is one Power Saving mode with a slider. Each stop starts from a fixed set of values and remembers the changes made to it. Maximum turns Wi-Fi and Bluetooth off by default, which is why the panel shows them as tick boxes and asks for confirmation. The other stops leave them alone.
+- **Energy Saver** has no documented on/off call. Travel Mode sets the documented automatic battery threshold instead. A threshold of 100% did not switch it on within 12 seconds on the one laptop tried. The settings that force it on need administrator rights, so Travel Mode does not use them.
+- **One switch.** Versions 0.1 to 0.7 offered several profiles, then a slider with levels, and a large settings window. All of that was more than people wanted. There is now one window with a switch, and tick boxes for what it does. Every setting it changes is one of those boxes, so nothing happens unseen. It starts from what the slider called Maximum.
 - **One value per setting, two power sources.** Power Saving applies to battery and external power, or to battery only. Portable power mode overrides the second choice.
 - **"At most" is the default for brightness and timeouts**, so it never makes a screen brighter or a timeout longer.
 
@@ -34,10 +34,10 @@ This is best effort across several Windows interfaces, not an atomic transaction
 | Feature | Reason |
 |---|---|
 | Disabling a GPU, or power caps | Can break displays, docks and running work |
-| Changing another app's GPU | No official interface. Links to Windows Settings. |
+| Changing another app's GPU | No official interface. Use Windows Settings. |
 | GPU monitoring in the background | Can keep the GPU awake. Runs only on request. |
 | Dell, Lenovo and other thermal modes, keyboard backlight | No public interface verified for the target model |
-| HDR, dynamic refresh rate, content brightness, colour theme | Links to Windows Settings where they exist |
+| HDR, dynamic refresh rate, content brightness, colour theme | Use Windows Settings |
 | External display brightness | Needs DDC/CI, which is unreliable through docks |
 | Detecting a power bank or USB-C wattage | No documented interface for ordinary apps. Shown as "source type unknown". |
 | Pausing or closing apps | Risks losing work. Efficiency mode is offered instead. |
