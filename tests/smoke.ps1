@@ -180,10 +180,11 @@ foreach ($i in 1..5) { Start-Sleep -Milliseconds 200; $front = Front }; $big = E
 "Heights while rolling up: $(($film | ForEach-Object { $_.Bottom - $_.Top }) -join ' ')"
 Check "the gear rolls the settings up" (($big[3] - $big[1]) -gt 3 * ($small[3] - $small[1]))
 # The knob, the track and the card beside them, in every picture
+# A height of nothing means the outline was being replaced while it was read.
 $looks = @($film | ForEach-Object { $i = $_.Image; "$($i.GetPixel(331, 512)) $($i.GetPixel(352, 512)) $($i.GetPixel(230, 538))" } | Select-Object -Unique)
 Check "and nothing flickers on the way" ($looks.Count -eq 1)
 if ($looks.Count -ne 1) { $looks }
-Check "the switch stays where it is" (-not ($film | Where-Object Bottom -ne $small[3]) -and $big[3] -eq $small[3])
+Check "the switch stays where it is" (-not ($film | Where-Object { $_.Bottom -gt $_.Top -and $_.Bottom -ne $small[3] }) -and $big[3] -eq $small[3])
 Shot "open"
 Click $ui 100 147
 Check "a tick box is saved at once" (WaitFor { (Test-Path $config) -and -not (Ticked "display_timeout") -and (Ticked "processor_epp") })
@@ -227,9 +228,14 @@ $apps = "$env:TRAVELMODE_DATA\apps.json"; $closed = "$env:TRAVELMODE_DATA\closed
 function Runs($name) { [bool](Get-Process $name -ErrorAction SilentlyContinue) }
 function Gone { @(Get-Content $closed -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.path) } | Sort-Object) -join " " }
 Start-Sleep 2; Quiet
-$ui = Open-Panel 0x400; Start-Sleep 3
-Click $ui 274 36
-Check "costly apps are offered after switching on" (WaitFor { (WaitFor { Test-Path $apps }) -and ((Edges)[3] - (Edges)[1]) -gt 200 })
+foreach ($try in 1..4) { # something else may take the focus, which closes the window
+  $ui = Open-Panel 0x400; Start-Sleep 3
+  if (-not $ui.HasExited) { Click $ui 274 36 }
+  if (-not $ui.HasExited -and (WaitFor { (State).active -eq "endurance" -or $ui.HasExited }) -and -not $ui.HasExited) { break }
+  "The window closed because this took the focus: $(Front)"
+  [void](Invoke-App --restore); Start-Sleep 1; Quiet
+}
+Check "costly apps are offered after switching on" ((WaitFor { Test-Path $apps }) -and (WaitFor { ((Edges)[3] - (Edges)[1]) -gt 200 }))
 Start-Sleep 1; Shot "apps"
 $heavy = @((Get-Content $apps -Raw | ConvertFrom-Json).heavy | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.path) })
 "Heaviest: $($heavy -join ', ')"

@@ -8,6 +8,9 @@ $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $failed = @()
 function Check($name, $ok) { if ($ok) { "PASS $name" } else { "FAIL $name"; $script:failed += $name } }
 function Plan { (powercfg /query SCHEME_CURRENT) -join "`n" }
+# A copy left behind by a failed test would answer in place of the installed one.
+$left = Get-Process travelmode, travelmode-settings -ErrorAction SilentlyContinue
+if ($left) { "Left running by an earlier test: $($left.ProcessName -join ', ')"; $left | Stop-Process -Force; Start-Sleep 2 }
 $before = Plan
 Check "installs" ((Start-Process $setup /S -Wait -PassThru).ExitCode -eq 0 -and (Test-Path "$dir\travelmode.exe"))
 $tray = Start-Process "$dir\travelmode.exe" -PassThru; Start-Sleep 3
