@@ -48,4 +48,4 @@ pub fn place(_: &str, _: i32, _: i32, _: i32) -> bool {
 pub fn animations_enabled() -> bool {
     true
 }
-pub fn round_corners(_: &str) {}
+pub fn reveal(_: &str, _: i32, _: i32, _: i32, _: i32) {}

@@ -50,5 +50,5 @@ fn _facade_is_complete() {
     let _: fn(&str) -> bool = bring_forward;
     let _: fn(&str, i32, i32, i32) -> bool = place;
     let _: fn() -> bool = animations_enabled;
-    let _: fn(&str) = round_corners;
+    let _: fn(&str, i32, i32, i32, i32) = reveal;
 }

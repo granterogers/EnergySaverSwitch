@@ -32,6 +32,7 @@ function Installed { (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentV
 function WaitFor($what, $seconds = 40) { foreach ($i in 1..($seconds * 2)) { if (& $what) { return $true }; Start-Sleep -Milliseconds 500 }; $false }
 $log = "$env:TEMP\tm-site.log"
 $server = Start-Process python "-m http.server 8799 --bind 127.0.0.1 --directory `"$site`"" -PassThru -WindowStyle Hidden -RedirectStandardError $log
+[void](WaitFor { try { (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8799/).StatusCode -eq 200 } catch { $false } })
 $env:TRAVELMODE_UPDATE_BASE = "http://127.0.0.1:8799/"
 $original = Installed
 $tray = Start-Process "$dir\travelmode.exe" -PassThru; Start-Sleep 3

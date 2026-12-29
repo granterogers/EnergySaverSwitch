@@ -52,8 +52,8 @@ struct App {
     capabilities: HashMap<SettingId, Capability>,
     open: bool,
     problem: Option<String>,
-    /// Height last given to the window, in points.
-    height: f32,
+    /// Visible height and scale last given to the window.
+    shown: (f32, f32),
     had_focus: bool,
     last_ask: Instant,
     ask: Sender<Ask>,
@@ -122,7 +122,7 @@ impl App {
             capabilities: HashMap::new(),
             open: false,
             problem,
-            height: 0.0,
+            shown: (0.0, 0.0),
             had_focus: false,
             last_ask: Instant::now(),
             ask,
@@ -180,20 +180,20 @@ impl App {
         }
     }
 
-    /// Grows upwards from the corner above the clock, so the switch stays put.
-    fn resize(&mut self, ctx: &egui::Context, height: f32) {
-        if height == self.height {
+    /// The window keeps its full size. Only the visible part grows, upwards, so
+    /// the switch stays put and nothing is ever drawn at the wrong size.
+    fn show_part(&mut self, ctx: &egui::Context, visible: f32) {
+        let scale = ctx.pixels_per_point();
+        if (visible, scale) == self.shown {
             return;
         }
-        let first = self.height == 0.0;
-        self.height = height;
-        let scale = ctx.pixels_per_point();
         let px = |v: f32| (v * scale).round() as i32;
-        if !tm_win::place(TITLE, px(WIDTH), px(height), px(12.0)) {
-            ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(WIDTH, height)));
-        }
-        if first {
-            tm_win::round_corners(TITLE);
+        let moved = scale != self.shown.1;
+        self.shown = (visible, scale);
+        let full = BAR + LIST;
+        tm_win::reveal(TITLE, px(full) - px(visible), px(WIDTH), px(full), px(9.0));
+        if moved {
+            tm_win::place(TITLE, px(WIDTH), px(full), px(12.0));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
         }
     }
@@ -259,14 +259,14 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let time = if tm_win::animations_enabled() { 0.28 } else { 0.0 };
         let rolled = ctx.animate_bool_with_time_and_easing(egui::Id::unique("open"), self.open, time, egui::emath::easing::cubic_in_out);
-        self.resize(&ctx, (BAR + LIST * rolled).round());
+        self.show_part(&ctx, BAR + LIST * rolled);
 
         egui::CentralPanel::default().frame(Frame::new().fill(p.page)).show(ui, |ui| {
             // Everything hangs from the bottom edge, which never moves.
             let all = ui.max_rect();
             let bar = Rect::from_min_max(pos2(all.left(), all.bottom() - BAR), all.max);
             if rolled > 0.0 {
-                let list = Rect::from_min_size(pos2(all.left(), bar.top() - LIST), vec2(all.width(), LIST)).shrink2(vec2(EDGE - 10.0, 0.0));
+                let list = Rect::from_min_size(pos2(all.left(), bar.top() - LIST * rolled), vec2(all.width(), LIST)).shrink2(vec2(EDGE - 10.0, 0.0));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
                     ui.set_clip_rect(Rect::from_min_max(all.min, bar.right_top()));
                     self.list(ui);
@@ -302,7 +302,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(icon)
-            .with_inner_size([WIDTH, BAR])
+            .with_inner_size([WIDTH, BAR + LIST])
             .with_resizable(false)
             .with_decorations(false)
             .with_taskbar(false)

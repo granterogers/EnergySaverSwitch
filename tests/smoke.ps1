@@ -59,6 +59,7 @@ Add-Type -Namespace Tm -Name Win -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, int[] r);
+[DllImport("user32.dll")] public static extern int GetWindowRgnBox(IntPtr h, int[] r);
 [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
 [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, int[] p);
 [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
@@ -106,12 +107,22 @@ function Click($ui, $x, $y, $rest = 300) {
 $config = Join-Path (Split-Path $state) "config.json"
 function Ticked($name) { $null -ne (Get-Content $config -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json).profiles[0].settings.$name }
 function Applied($name) { ((State).journal | Where-Object { $_.setting -eq $name -and $_.scope -eq "battery" }).applied }
-function Edges { [int[]]$r = 0, 0, 0, 0; [void][Tm.Win]::GetWindowRect($ui.MainWindowHandle, $r); $r }
+# Visible part of the window on the screen: left, top, right, bottom
+function Edges {
+  [int[]]$w = 0, 0, 0, 0; [void][Tm.Win]::GetWindowRect($ui.MainWindowHandle, $w)
+  [int[]]$r = 0, 0, 0, 0; [void][Tm.Win]::GetWindowRgnBox($ui.MainWindowHandle, $r)
+  ($w[0] + $r[0]), ($w[1] + $r[1]), ($w[0] + $r[2]), ($w[1] + $r[3])
+}
 
 [void](Invoke-App --restore)
 [void](WaitFor { (State).active -eq "normal" -and @((State).journal).Count -eq 0 })
-[void][Tm.Win]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x400); Start-Sleep 6 # a left-click on the icon
-$ui = Get-Process travelmode-settings -ErrorAction SilentlyContinue | Select-Object -First 1
+[void][Tm.Win]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x400) # a left-click on the icon
+foreach ($i in 1..60) { # emulated programs start slowly
+  Start-Sleep -Milliseconds 500
+  $ui = Get-Process travelmode-settings -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($ui.MainWindowTitle -eq "Travel Mode panel") { break }
+}
+Start-Sleep 3
 Check "a click on the tray icon opens the window" ($ui.MainWindowTitle -eq "Travel Mode panel")
 if ($ui) {
 "Window: {0} MB while open" -f [int]($ui.WorkingSet64 / 1MB)
@@ -119,7 +130,7 @@ if ($ui) {
 Shot "closed"
 $small = Edges
 # The gear rolls the tick boxes up. Film it.
-Click $ui 262 46 0
+Click $ui 262 342 0
 $film = foreach ($i in 1..16) {
   $e = Edges
   $f = New-Object Drawing.Bitmap 400, 420

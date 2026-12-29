@@ -36,7 +36,7 @@ fn real_windows() {
         println!("{:?}: {:?}", d.id, probe(&*b, d.id));
     }
     println!("plan {:?}, effective {:?}, battery {:?}", tm_win::active_scheme(), tm_win::effective_power_mode(), tm_win::read_battery());
-    println!("rates {:?}, gpu {:?}", tm_win::refresh_rates(), tm_win::gpu_report());
+    println!("rates {:?}", tm_win::refresh_rates());
 
     // These exist on every supported Windows version.
     for id in [PowerMode, DisplayTimeout, ProcessorMax, ProcessorEpp, SleepTimeout, EnergySaverThreshold] {

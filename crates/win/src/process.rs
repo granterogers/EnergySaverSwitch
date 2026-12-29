@@ -1,7 +1,6 @@
 //! Finding apps and asking Windows to run them efficiently (EcoQoS).
 use crate::os::map;
 use tm_core::backend::BackendError;
-use tm_core::catalog::is_protected_process;
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Threading::*;
