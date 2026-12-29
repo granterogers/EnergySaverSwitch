@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::Write;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use tm_core::battery::{duration_label, tooltip, Estimator, Reading, Runtime, Usage};
 use tm_core::command::{Command, AVERAGE_TAG, MESSAGE_TAG, PANEL_TITLE, WINDOW_CLASS};
@@ -260,6 +261,7 @@ impl App {
     fn watch_front(&mut self) {
         match (self.rests_apps(), self.front) {
             (true, None) => {
+                WINDOW.store(self.hwnd.0 as isize, Relaxed);
                 let h = unsafe { SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(front_changed), 0, 0, WINEVENT_OUTOFCONTEXT) };
                 self.front = (!h.is_invalid()).then_some(h);
             }
@@ -408,8 +410,8 @@ impl App {
         };
         // The first check for updates and a waiting one should not take long.
         let due = self.config.auto_update && self.next_check <= now() + 60 && !self.checking && update::installed();
-        let secs = if self.state.active == NORMAL_ID && (self.ready.is_some() || due) { secs.min(60) } else { secs };
-        let secs = if self.outstanding() { 10 } else { secs };
+        let secs = if self.state.active == NORMAL_ID && due { secs.min(60) } else { secs };
+        let secs = if self.outstanding() || self.ready.is_some() && self.state.active == NORMAL_ID { 10 } else { secs };
         unsafe {
             SetCoalescableTimer(Some(self.hwnd), TIMER_SAMPLE, secs * 1000, None, secs * 100);
             match self.state.boost.as_ref().and_then(|b| b.until) {
@@ -551,9 +553,10 @@ fn finished(done: Done) {
     with(|a| {
         if !matches!(job, Job::RestApps) {
             a.update_icon(NIM_MODIFY);
+            // Switching windows often must not keep putting off the next sample.
+            a.schedule();
         }
         a.watch_front();
-        a.schedule();
     });
     let report = match result {
         Ok(r) => r,
@@ -770,12 +773,13 @@ unsafe fn show_menu(hwnd: HWND) -> windows::core::Result<()> {
     Ok(())
 }
 
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
+
 /// Runs on our own thread, between messages. Waits a moment because switching
 /// windows passes through several of them.
 unsafe extern "system" fn front_changed(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
-    with(|a| {
-        SetTimer(Some(a.hwnd), TIMER_FRONT, 250, None);
-    });
+    // Without borrowing the app: this can arrive while it is in use.
+    SetTimer(Some(HWND(WINDOW.load(Relaxed) as *mut _)), TIMER_FRONT, 250, None);
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {

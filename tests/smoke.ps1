@@ -193,7 +193,7 @@ $app | Stop-Process -ErrorAction SilentlyContinue
 # A click brings an app forward and back to full speed. A click elsewhere slows it.
 $script = "$env:RUNNER_TEMP\front.py"
 Set-Content $script "import tkinter as t`nr = t.Tk(); r.title('tm-front'); r.geometry('260x160+40+40'); r.attributes('-topmost', 1)`nr.mainloop()"
-$app = Start-Process $python "`"$script`"" -PassThru
+$app = Start-Process ($python -replace "python.exe$", "pythonw.exe") "`"$script`"" -PassThru # no console of its own
 [void](WaitFor { $app.Refresh(); $app.MainWindowTitle -eq "tm-front" })
 function Press($x, $y) {
   [void][Tm.Win]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 200
@@ -204,6 +204,7 @@ Press 130 56
 [void](Invoke-App --on); [void](WaitFor { (State).active -eq "endurance" }); Start-Sleep 2
 Check "the app in front keeps its speed" ((Rests) -eq 0)
 Press 80 600 # the desktop
+Start-Sleep 1; "Now in front: $(Front)"
 Check "it slows down once another comes forward" (WaitFor { (Rests) -eq 1 })
 Press 130 56
 Start-Sleep 1
