@@ -51,6 +51,10 @@ fn real_windows() {
         assert!(about.contains(name) && four.contains("prefer efficient processors"), "{about}");
     }
     println!("graphics {:?}", tm_win::apps_use(std::time::Duration::from_secs(2)));
+    let me = std::env::current_exe().unwrap().display().to_string();
+    let t = std::time::Instant::now();
+    let runs = tm_win::still_running(&[me]);
+    println!("graphics look at the running apps: {:?}, found {}", t.elapsed(), runs.len());
 
     // These exist on every supported Windows version.
     for id in [PowerMode, DisplayTimeout, ProcessorMax, ProcessorEpp, SleepTimeout, EnergySaverThreshold] {

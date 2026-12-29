@@ -146,6 +146,11 @@ fn running_groups(paths: &[String]) -> Vec<Vec<App>> {
 
 /// Which of these programs still run.
 pub fn still_running(paths: &[String]) -> Vec<String> {
+    // Names cost little. Only what may be one of them is looked at closely.
+    let names = all_names();
+    if !paths.iter().any(|p| names.iter().any(|n| p.to_ascii_lowercase().ends_with(&format!("\\{n}")))) {
+        return vec![];
+    }
     let g = running_groups(paths);
     paths.iter().filter(|p| g.iter().any(|g| g[0].path.eq_ignore_ascii_case(p))).cloned().collect()
 }

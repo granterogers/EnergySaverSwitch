@@ -31,6 +31,8 @@ enum Fact {
     Live(Box<Live>),
     Capabilities(HashMap<SettingId, Capability>),
     CommandFailed,
+    /// Which of the asked programs still run.
+    Running(Vec<String>),
 }
 #[derive(Default)]
 struct Live {
@@ -76,6 +78,7 @@ impl Picker {
 enum Ask {
     Refresh,
     Send(Command),
+    Running(Vec<String>),
 }
 
 struct App {
@@ -104,6 +107,8 @@ struct App {
     had_focus: bool,
     /// Something else was clicked while the window had to stay.
     left: bool,
+    /// When the running apps were last asked about.
+    last_check: Option<Instant>,
     last_ask: Instant,
     last_look: Option<Instant>,
     ask: Sender<Ask>,
@@ -142,6 +147,10 @@ fn worker(paths: Paths, ctx: egui::Context, asks: Receiver<Ask>, tx: Sender<Fact
     send(Fact::Capabilities(can));
     drop(b);
     for a in asks {
+        if let Ask::Running(paths) = &a {
+            send(Fact::Running(tm_win::still_running(paths)));
+            continue;
+        }
         if let Ask::Send(c) = a {
             if !tm_win::send_command(&c) && !tm_win::is_simulated() {
                 send(Fact::CommandFailed);
@@ -200,6 +209,7 @@ impl App {
             autostart: tm_win::autostart_enabled(),
             had_focus: false,
             left: false,
+            last_check: None,
             last_ask: Instant::now(),
             last_look: None,
             ask,
@@ -218,6 +228,7 @@ impl App {
                     }
                 }
                 Fact::Capabilities(c) => self.capabilities = c,
+                Fact::Running(left) => self.follow(&left),
                 Fact::CommandFailed => {
                     self.want = None;
                     self.problem = Some("Travel Mode is not responding.".into());
@@ -287,37 +298,50 @@ impl App {
         }
     }
 
-    /// Follows the apps that were asked to close.
-    fn follow(&mut self, ctx: &egui::Context) {
-        let Page::Apps(p) = &mut self.page else { return };
-        let Some(since) = p.since else {
-            // Some close after all, once their question about unsaved work is answered.
-            if p.step == Step::Force && self.open {
-                ctx.request_repaint_after(Duration::from_millis(1000));
-                let left = tm_win::still_running(&p.rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>());
-                if left.is_empty() {
-                    self.open = false;
-                } else {
-                    p.rows.retain(|r| left.contains(&r.0));
-                }
-            }
+    /// Whether apps are closing or could still close by themselves.
+    fn closing(&self) -> bool {
+        self.open && matches!(&self.page, Page::Apps(p) if p.since.is_some() || p.step == Step::Force)
+    }
+
+    /// Follows the apps that were asked to close. Looking takes too long to do
+    /// it while drawing.
+    fn watch(&mut self, ctx: &egui::Context) {
+        let every = Duration::from_millis(500);
+        if !self.closing() {
             return;
-        };
-        ctx.request_repaint_after(Duration::from_millis(300));
-        let left = tm_win::still_running(&p.chosen());
-        if left.is_empty() {
+        }
+        ctx.request_repaint_after(every);
+        if self.last_check.is_none_or(|t| t.elapsed() >= every) {
+            self.last_check = Some(Instant::now());
+            if let Page::Apps(p) = &self.page {
+                let _ = self.ask.send(Ask::Running(p.rows.iter().map(|r| r.0.clone()).collect()));
+            }
+        }
+    }
+
+    fn follow(&mut self, left: &[String]) {
+        if !self.closing() {
+            return;
+        }
+        let Page::Apps(p) = &mut self.page else { return };
+        let late = p.since.is_some_and(|t| t.elapsed() > Duration::from_secs(4));
+        let chosen_left = p.rows.iter().any(|r| r.2 && left.contains(&r.0));
+        if p.step == Step::Force {
+            // Some close after all, once their question about unsaved work is answered.
+            p.rows.retain(|r| left.contains(&r.0));
+        }
+        if p.rows.is_empty() || (p.since.is_some() && !chosen_left) {
             p.since = None;
             self.open = false;
             let _ = self.ask.send(Ask::Refresh);
-        } else if since.elapsed() > Duration::from_secs(4) {
+        } else if late && p.step == Step::Force {
             p.since = None;
-            if p.step == Step::Force {
-                self.open = false;
-                self.problem = Some("Windows did not allow closing all of them.".into());
-            } else {
-                p.step = Step::Force;
-                p.rows.retain(|r| left.contains(&r.0));
-            }
+            self.open = false;
+            self.problem = Some("Windows did not allow closing all of them.".into());
+        } else if late {
+            p.since = None;
+            p.step = Step::Force;
+            p.rows.retain(|r| r.2 && left.contains(&r.0));
         }
     }
 
@@ -554,7 +578,7 @@ impl eframe::App for App {
         self.receive();
         let p = palette(ui);
         let ctx = ui.ctx().clone();
-        self.follow(&ctx);
+        self.watch(&ctx);
         if self.offer && !self.open && self.next.is_none() && self.want.is_none() {
             if let Some(p) = self.picker() {
                 self.offer = false;
@@ -603,8 +627,7 @@ impl eframe::App for App {
         self.left = (self.left || (self.had_focus && lost)) && !gained;
         // An app that is asked to close may come forward to ask about unsaved
         // work. The window waits for the outcome.
-        let waiting = self.open && matches!(&self.page, Page::Apps(p) if p.since.is_some() || p.step == Step::Force);
-        if escape || (self.left && !waiting) {
+        if escape || (self.left && !self.closing()) {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
         let every = Duration::from_millis(if self.want.is_some() { 500 } else { 3000 });
