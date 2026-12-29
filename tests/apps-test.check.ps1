@@ -10,7 +10,7 @@ if ($args[0] -eq '--status') {
   'Battery charge: 88.0 Wh of 91.0 Wh, 95.0 Wh when new'
   "Power now: $w W (minus means discharging)"
   "External power: $(if ($env:TM_PLUGGED) { 'yes' } else { 'no' }). Energy Saver on: no."
-} else { & "$PSScriptRoot\travelmode.exe" @args }
+} else { & "$PSScriptRoot\travelmode.exe" @args | ForEach-Object { $_ } } # piped, or it would not wait
 '@ | Set-Content "$dir\fake.ps1"
 
 # Sample starts Sample-AI, and again whenever it ends. Voice has a window and an
@@ -47,7 +47,7 @@ elseif ($Case -eq "plugged") {
   Want "it says so" ($out -match "Still plugged in")
   Want "nothing was closed" (-not (Compare-Object $before @(Get-Process Sample, Sample-AI, Voice | ForEach-Object Id)))
 } else {
-  foreach ($w in "20.1 W, then 20.1 W", "without them: 14.1 W", "4.5 hours with them, 6.5 without", "RESULT: closing them saves about 6.0 W", "Apps running again: yes", "Normal settings back: yes") { Want $w ($report -match [regex]::Escape($w)) }
+  foreach ($w in "20.1 W, then 20.1 W", "without them: 14.1 W", "4.5 hours with them, 6.5 without", "RESULT: closing them saves about 6.0 W", "Apps running again: yes", "Normal settings back: yes", "Working hardest:") { Want $w ($report -match [regex]::Escape($w)) }
   Want "one of each, all new" (@(Get-Process Sample).Count -eq 1 -and @(Get-Process Sample-AI).Count -eq 1 -and @(Get-Process Voice).Count -eq 1 -and -not (Get-Process Sample, Sample-AI, Voice | Where-Object Id -in $before))
   Want "the letter was never closed" ((Get-Process Letter).Id -eq $letter)
 }
